@@ -34,7 +34,20 @@ function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, w: number,
   ctx.fill();
 }
 
-/** The living room rug: borders inside borders, and a medallion. */
+/** A line of fat poster lettering with an outline, squeezed into `wide`. */
+function lettering(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, wide: number, fill: string, edge: string): void {
+  ctx.font = `900 ${size}px Rockwell, "Roboto Slab", Georgia, "Times New Roman", serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = size * 0.2;
+  ctx.strokeStyle = edge;
+  ctx.strokeText(text, x, y, wide);
+  ctx.fillStyle = fill;
+  ctx.fillText(text, x, y, wide);
+}
+
+/** The living room rug: borders inside borders, a medallion, and the name of the rodeo. */
 export function rugTexture(kit: Kit): THREE.CanvasTexture {
   return make(kit, 512, 720, (ctx, w, h) => {
     const bands: Array<[number, string]> = [[0, '#5a1022'], [14, '#f0c25a'], [22, '#17335c'], [70, '#f0c25a'], [78, '#a81c2e']];
@@ -49,13 +62,15 @@ export function rugTexture(kit: Kit): THREE.CanvasTexture {
       for (const x of [46, w - 46]) diamond(ctx, x, 46 + i * ((h - 92) / 13), 17, 17, i % 2 ? '#e8e0cc' : '#f0c25a');
     }
     const cx = w / 2;
-    const cy = h / 2;
+    const cy = 312;
     const rings: Array<[number, string]> = [[1, '#f0c25a'], [0.93, '#17335c'], [0.7, '#e8e0cc'], [0.64, '#2f7d5b'], [0.4, '#f0c25a'], [0.34, '#a81c2e'], [0.16, '#e8e0cc']];
-    for (const [size, fill] of rings) diamond(ctx, cx, cy, 165 * size, 250 * size, fill);
-    for (const [x, y] of [[130, 135], [w - 130, 135], [130, h - 135], [w - 130, h - 135]]) {
+    for (const [size, fill] of rings) diamond(ctx, cx, cy, 165 * size, 205 * size, fill);
+    for (const [x, y] of [[130, 135], [w - 130, 135], [130, 470], [w - 130, 470]]) {
       diamond(ctx, x, y, 34, 42, '#17335c');
       diamond(ctx, x, y, 20, 26, '#f0c25a');
     }
+    // The name, woven into the end nearest the player.
+    lettering(ctx, 'RUG RODEO', cx, 585, 76, 336, '#fff3d0', '#17335c');
     ctx.globalAlpha = 0.1;
     ctx.fillStyle = '#000000';
     for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1.6);
@@ -202,5 +217,33 @@ export function warningTexture(kit: Kit): THREE.CanvasTexture {
       ctx.closePath();
       ctx.fill();
     }
+  });
+}
+
+/** The board of a rodeo gate. */
+export function boardTexture(kit: Kit): THREE.CanvasTexture {
+  return make(kit, 1024, 208, (ctx, w, h) => {
+    ctx.fillStyle = '#f0c25a';
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = '#7d1226';
+    ctx.fillRect(10, 10, w - 20, h - 20);
+    ctx.fillStyle = '#a81c2e';
+    ctx.fillRect(20, 20, w - 40, h - 40);
+    for (const x of [74, w - 74]) {
+      ctx.save();
+      ctx.translate(x, h / 2);
+      ctx.fillStyle = '#fff3d0';
+      ctx.beginPath();
+      for (let i = 0; i < 10; i += 1) {
+        const r = i % 2 ? 17 : 42;
+        const turn = (i / 10) * Math.PI * 2 - Math.PI / 2;
+        ctx.lineTo(Math.cos(turn) * r, Math.sin(turn) * r);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    lettering(ctx, 'RUG RODEO', w / 2, h / 2 + 6, 158, 750, '#fff3d0', '#3a0a16');
+    speckle(ctx, w, h, 2600, 0.12);
   });
 }

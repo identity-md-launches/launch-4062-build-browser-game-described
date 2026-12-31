@@ -5,14 +5,12 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Kit } from '../platform/kit/types';
-import { CANDLE_GAP, type Course } from './course';
-import { FALL_END, FALL_START, ROCK_START, candleAt } from './ride';
+import { CANDLE_GAP, CANDLE_TALL, CANDLE_X, candleAt, candleSize, clearOf, type Course } from './course';
+import { FALL_END, FALL_START, ROCK_START } from './ride';
 import { floorTexture, glowTexture, paperTexture, wallTexture, warningTexture } from './textures';
 
 const WALL = 11;
 const CEILING = 12.5;
-const CANDLE_X = 7.6;
-const CANDLE_TALL = 6.4;
 const SLOTS = 12;
 const BEHIND = 2;
 const MOONS = 26;
@@ -24,8 +22,23 @@ export const GREEN = 0x2bff66;
 export interface Ballroom {
   group: THREE.Group;
   setCourse(course: Course): void;
-  /** Draw the room `travelled` metres in. */
-  update(travelled: number, time: number, taken: Set<number>): void;
+  /** Draw the room `travelled` metres in. `flare` is 0 to 1: every flame leaps. Once the ride is `over`
+   * the camera drops low, and whatever would drift between it and the rider shrinks away. */
+  update(travelled: number, time: number, taken: Set<number>, act: number, flare: number, over: boolean): void;
+  /** How high to jump at a place in the room to clear a candle lying across it. */
+  hurdle(x: number, z: number, tall: number): number;
+}
+
+/** A paper crescent, lying in the x and y plane. */
+export function moonShape(): THREE.BufferGeometry {
+  const outline = new THREE.Shape();
+  outline.absarc(0, 0, 0.62, 0.75, Math.PI * 2 - 0.75, false);
+  outline.absarc(0.34, 0, 0.44, Math.PI * 2 - 1.3, 1.3, true);
+  return new THREE.ExtrudeGeometry(outline, { depth: 0.1, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1, curveSegments: 20 }).translate(0, 0, -0.05);
+}
+
+export function moonSurface(kit: Kit): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ color: 0xffe9a0, map: paperTexture(kit), roughness: 0.7, emissive: 0xffc54a, emissiveIntensity: 0.55 });
 }
 
 interface CandleParts { pivot: THREE.Group; flame: THREE.Mesh; halo: THREE.Sprite; warning: THREE.Mesh; warningMaterial: THREE.MeshBasicMaterial }
@@ -153,11 +166,8 @@ export function buildBallroom(kit: Kit): Ballroom {
   }
 
   // ---- moons -------------------------------------------------------------------
-  const outline = new THREE.Shape();
-  outline.absarc(0, 0, 0.62, 0.75, Math.PI * 2 - 0.75, false);
-  outline.absarc(0.34, 0, 0.44, Math.PI * 2 - 1.3, 1.3, true);
-  const moonGeometry = new THREE.ExtrudeGeometry(outline, { depth: 0.1, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1, curveSegments: 20 }).translate(0, 0, -0.05);
-  const moonMaterial = new THREE.MeshStandardMaterial({ color: 0xffe9a0, map: paperTexture(kit), roughness: 0.7, emissive: 0xffc54a, emissiveIntensity: 0.55 });
+  const moonGeometry = moonShape();
+  const moonMaterial = moonSurface(kit);
   const faceMaterial = new THREE.MeshStandardMaterial({ color: 0x4a2a14, roughness: 0.8 });
   const faceGeometry = mergeGeometries([
     new THREE.SphereGeometry(0.06, 8, 8).translate(-0.33, 0.14, 0.1),
@@ -192,6 +202,7 @@ export function buildBallroom(kit: Kit): Ballroom {
 
   let course: Course = { moons: [], falls: [] };
   let doomed = new Map<number, number>();
+  let gone = 0;
   const order: number[] = [];
 
   return {
@@ -200,7 +211,21 @@ export function buildBallroom(kit: Kit): Ballroom {
       course = next;
       doomed = new Map(next.falls.map((fall) => [fall.slot, fall.side]));
     },
-    update(travelled, time, taken) {
+    hurdle(x, z, tall) {
+      let jump = 0;
+      const at = gone - z;
+      const slot = Math.floor(at / CANDLE_GAP);
+      const side = doomed.get(slot);
+      if (side !== undefined && x * side > -clearOf(slot)) {
+        const near = Math.abs(candleAt(slot) - at) / 3.6;
+        if (near < 1) jump = (1 - near * near) * tall;
+      }
+      return jump;
+    },
+    update(travelled, time, taken, act, flare, over) {
+      gone = travelled;
+      // From the third act on, the candles that are staying up sway to the music.
+      const tipsy = kit.reducedMotion ? 0 : Math.max(0, act - 1) * 0.022;
       floorMap.offset.y = (travelled / FLOOR_TILE) % 1;
       const first = Math.floor(travelled / CANDLE_GAP) - BEHIND;
       for (let i = 0; i < SLOTS; i += 1) {
@@ -210,11 +235,14 @@ export function buildBallroom(kit: Kit): Ballroom {
         candles.forEach((row, c) => {
           const side = c === 0 ? -1 : 1;
           const part = row[i];
+          const big = candleSize(slot);
           part.pivot.position.set(side * CANDLE_X, 0, -at);
+          part.pivot.scale.setScalar(over && doomed.get(slot) === side ? big * Math.max(0.001, Math.min(1, (at + 3.5) / 2.5)) : big);
           // A doomed candle rocks, then goes over towards the middle of the room.
-          let angle = 0;
+          let angle = Math.sin(time * 7 + slot * 1.3) * tipsy;
           const falls = doomed.get(slot) === side;
           if (falls) {
+            angle = 0;
             if (at < FALL_START) {
               const t = Math.min(1, (FALL_START - at) / (FALL_START - FALL_END));
               angle = Math.PI / 2 * t * t;
@@ -223,14 +251,17 @@ export function buildBallroom(kit: Kit): Ballroom {
             }
           }
           part.pivot.rotation.z = side * angle;
-          part.pivot.position.y = Math.sin(angle) * 0.85;
+          part.pivot.position.y = falls ? Math.sin(angle) * 0.85 * big : 0;
           const flicker = 1 + Math.sin(time * 11 + slot * 2.1 + c) * 0.1 + Math.sin(time * 17.3 + slot) * 0.06;
-          part.flame.scale.set(1, flicker, 1);
+          part.flame.scale.set(1 + flare * 0.5, flicker * (1 + flare * 0.9), 1 + flare * 0.5);
           part.flame.rotation.z = -side * angle * 0.8;
-          part.halo.scale.setScalar(5.6 + flicker);
+          // A flame goes out as it reaches the rug, before it is in the player's eyes.
+          part.flame.visible = !falls || at > 2;
+          part.halo.scale.setScalar(5.6 + flicker + flare * 4);
           part.warning.visible = falls && at < ROCK_START && at > -8;
           if (part.warning.visible) {
-            part.warning.position.set(side * (CANDLE_X - (CANDLE_TALL + 1.4) / 2), 0.03, -at);
+            part.warning.position.set(side * (CANDLE_X - ((CANDLE_TALL + 1.4) * big) / 2), 0.03, -at);
+            part.warning.scale.setScalar(big);
             part.warningMaterial.opacity = kit.reducedMotion ? 0.7 : 0.55 + 0.35 * Math.sin(time * 14);
           }
         });
@@ -247,10 +278,13 @@ export function buildBallroom(kit: Kit): Ballroom {
         const moon = course.moons[order[k]];
         hung.position.set(moon.x, moon.y, -(moon.at - travelled));
         hung.rotation.z = Math.sin(time * 1.9 + order[k]) * 0.05;
+        hung.visible = !over || moon.at - travelled > 1.5;
+        hung.children[0].scale.setScalar(moon.size);
+        hung.children[1].position.y = moon.size * 0.58;
         hung.children[0].rotation.y = Math.sin(time * 2.2 + order[k] * 1.7) * 0.45;
       });
 
-      lamps.forEach((lamp, i) => { lamp.intensity = (i < 2 ? 80 : 300) * (1 + Math.sin(time * 9 + i * 2) * 0.05 + Math.sin(time * 15.7 + i) * 0.03); });
+      lamps.forEach((lamp, i) => { lamp.intensity = (i < 2 ? 80 : 300) * (1 + flare * 0.9) * (1 + Math.sin(time * 9 + i * 2) * 0.05 + Math.sin(time * 15.7 + i) * 0.03); });
     },
   };
 }

@@ -2,6 +2,9 @@
 // the end. One pool of little squares, each with its own colour and tumble.
 import * as THREE from 'three';
 
+/** Scraps shrink away before they reach the camera, or one would fill the view. */
+const LENS = 6;
+
 export class Confetti {
   readonly mesh: THREE.InstancedMesh;
   private count: number;
@@ -63,7 +66,7 @@ export class Confetti {
       }
       this.spare.position.set(this.place[k], this.place[k + 1], this.place[k + 2]);
       this.spare.rotation.set(this.life[i] * 9 + i, this.life[i] * 6 + i * 2, 0);
-      this.spare.scale.setScalar(Math.max(0.0001, Math.min(1, this.life[i] * 3) * this.size[i]));
+      this.spare.scale.setScalar(Math.max(0.0001, Math.min(1, this.life[i] * 3) * this.size[i] * Math.min(1, Math.max(0, (LENS - this.place[k + 2]) / 3))));
       this.spare.updateMatrix();
       this.mesh.setMatrixAt(i, this.spare.matrix);
     }

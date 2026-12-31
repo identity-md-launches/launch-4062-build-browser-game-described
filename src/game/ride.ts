@@ -1,25 +1,23 @@
 // The rules of the ride, with nothing drawn here: how the rider slides about on
 // the rug, when the rug is pulled, what is worth points and what a score is
 // called. Everything is a number, so a run can be played without a picture.
-import { CANDLE_GAP, makeCourse, type Course } from './course';
+import { actAt, distanceAt, ROUND, speedAt, START_SPEED } from './acts';
+import { candleAt, clearOf, makeCourse, type Course } from './course';
 
-/** Seconds a round lasts. */
-export const ROUND = 30;
 /** How far left and right the rug can go from the middle of the room. */
 export const RUG_REACH = 4.2;
 /** Half the width of the rug: a slip of 1 puts the rider's feet on its edge. */
 export const RUG_HALF = 1.45;
-
-export const START_SPEED = 11;
-export const END_SPEED = 18;
 
 const CONTROL = 3.5;
 const WOBBLE = 1;
 const DRAG = 2;
 const STEER_SPEED = 6.2;
 const FIRST_PULL = 2.3;
-const SAFE_START = 2.5;
-const REACH = 1.25;
+/** Until now the rider who reaches the edge is caught by the tassels and flung back. After it, they are off. */
+const TASSELS_HOLD = 14;
+const LASTED = 1000;
+const REACH = 1.05;
 const LUNGE_REACH = 2.4;
 const LUNGE_TIME = 0.4;
 const LUNGE_REST = 0.75;
@@ -29,6 +27,12 @@ const COMBO_MOST = 5;
 export type PullPhase = 'rest' | 'windup' | 'pull';
 
 export interface RideEvents {
+  /** The next act has begun. */
+  act(index: number): void;
+  /** Caught at the edge, and thrown back on. */
+  saved(side: number): void;
+  /** Whole seconds left, over the last three. */
+  count(seconds: number): void;
   windup(side: number): void;
   pull(side: number): void;
   held(points: number): void;
@@ -37,6 +41,8 @@ export interface RideEvents {
   toppled(side: number): void;
   bumped(side: number): void;
   lunge(): void;
+  /** A lunge that closed on nothing. */
+  missed(): void;
   fell(side: number): void;
   lasted(): void;
 }
@@ -66,8 +72,12 @@ export class Ride {
   moons = 0;
   combo = 0;
   bestCombo = 0;
+  /** Moons in a row without the streak breaking. */
+  run = 0;
   pullsHeld = 0;
   bumps = 0;
+  saves = 0;
+  act = 0;
   lungeLeft = 0;
   over = false;
   course: Course;
@@ -78,7 +88,10 @@ export class Ride {
   private sameSide = 0;
   private stillFor = 0;
   private lungeRest = 0;
+  private lungeEmpty = false;
   private heldIn = 0;
+  private savedRest = 0;
+  private slippedUp = false;
   private points = 0;
   private buckPhase = 0;
   private phaseA: number;
@@ -104,8 +117,11 @@ export class Ride {
     if (this.over) return;
     this.time += dt;
     const heat = this.heat;
-    this.speed = START_SPEED + (END_SPEED - START_SPEED) * heat;
-    this.travelled += this.speed * dt;
+    this.speed = speedAt(this.time);
+    this.travelled = distanceAt(this.time);
+    const left = Math.ceil(ROUND - this.time);
+    if (left <= 3 && left > 0 && left < Math.ceil(ROUND - this.time + dt)) this.events.count(left);
+    if (actAt(this.time) > this.act) { this.act += 1; this.events.act(this.act); }
     this.lean += (steer - this.lean) * Math.min(1, dt * 11);
 
     // Somebody who does not lean at all is an easy mark: the puller goes for it.
@@ -115,7 +131,7 @@ export class Ride {
     // The rug bucks: two swings that never line up, stronger as the round goes on.
     const settle = Math.min(1, Math.max(0, (this.time - 0.8) / 1.5));
     const swing = Math.sin(this.time * 2.3 + this.phaseA) * 0.6 + Math.sin(this.time * 3.7 + this.phaseB) * 0.4;
-    this.shove = swing * (0.55 + heat * 1.15) * settle * easyMark;
+    this.shove = swing * (0.55 + heat * 1.3) * settle * easyMark;
     this.buckPhase += dt * (1.5 + heat * 1.1);
     this.kick = Math.max(0, this.kick - dt * 3.2);
     if (this.buckPhase >= 1) { this.buckPhase -= 1; this.kick = 1; this.events.buck(); }
@@ -126,8 +142,16 @@ export class Ride {
     const push = this.shove + this.slip * WOBBLE + this.lean * CONTROL - this.slipSpeed * DRAG;
     this.slipSpeed += push * dt;
     this.slip += this.slipSpeed * dt;
-    // The first moments are for finding out what leaning does: the rider teeters on the edge but keeps on.
-    if (this.time < SAFE_START && Math.abs(this.slip) > 0.8) { this.slip = Math.sign(this.slip) * 0.8; this.slipSpeed = 0; }
+    // The first acts are for learning what leaning does: the tassels catch whoever reaches the edge.
+    this.savedRest = Math.max(0, this.savedRest - dt);
+    if (this.time < TASSELS_HOLD && Math.abs(this.slip) > 0.96) {
+      const edge = Math.sign(this.slip);
+      this.slip = edge * 0.96;
+      this.slipSpeed = -edge * 1.7;
+      this.combo = 0;
+      this.slippedUp = true;
+      if (this.savedRest === 0) { this.saves += 1; this.savedRest = 1.6; this.events.saved(edge); }
+    }
 
     // Leaning also steers the rug, which is how the moons are reached.
     this.rugSpeed += (this.lean * STEER_SPEED - this.rugSpeed) * Math.min(1, dt * 7);
@@ -135,10 +159,13 @@ export class Ride {
     if (Math.abs(this.rugX) > RUG_REACH) { this.rugX = Math.sign(this.rugX) * RUG_REACH; this.rugSpeed = 0; }
 
     this.lungeRest = Math.max(0, this.lungeRest - dt);
+    const reaching = this.lungeLeft > 0;
     this.lungeLeft = Math.max(0, this.lungeLeft - dt);
+    if (reaching && this.lungeLeft === 0 && this.lungeEmpty) this.events.missed();
     if (lunge && this.lungeRest === 0) {
       this.lungeLeft = LUNGE_TIME;
       this.lungeRest = LUNGE_REST;
+      this.lungeEmpty = true;
       this.events.lunge();
     }
 
@@ -156,7 +183,7 @@ export class Ride {
       this.events.fell(Math.sign(this.slip));
     } else if (this.time >= ROUND) {
       this.over = true;
-      this.points += 500;
+      this.points += LASTED;
       this.score = Math.floor(this.points);
       this.events.lasted();
     }
@@ -172,6 +199,7 @@ export class Ride {
         this.events.windup(this.pullSide);
       } else if (this.pullPhase === 'windup') {
         this.enter('pull', 0.5);
+        this.slippedUp = false;
         this.events.pull(this.pullSide);
       } else {
         this.enter('rest', 2.1 - heat * 1.15 + this.random() * 0.5);
@@ -180,11 +208,11 @@ export class Ride {
     }
     this.pullAt = 1 - Math.max(0, this.pullLeft) / this.pullLength;
     if (this.pullPhase === 'pull') {
-      this.shove += this.pullSide * Math.sin(this.pullAt * Math.PI) * (3.1 + heat * 2.9) * easyMark;
+      this.shove += this.pullSide * Math.sin(this.pullAt * Math.PI) * (3.1 + heat * 3.6) * easyMark;
     }
     if (this.heldIn > 0) {
       this.heldIn -= dt;
-      if (this.heldIn <= 0 && Math.abs(this.slip) < 1) {
+      if (this.heldIn <= 0 && !this.slippedUp && Math.abs(this.slip) < 1) {
         this.pullsHeld += 1;
         this.points += 50;
         this.events.held(50);
@@ -208,13 +236,15 @@ export class Ride {
       const gap = moons[i].at - this.travelled;
       if (gap > ahead) break;
       if (gap < -0.8) { this.nextMoon = i + 1; continue; }
-      if (this.taken.has(i) || Math.abs(moons[i].x - this.riderX) > reach) continue;
+      if (this.taken.has(i) || Math.abs(moons[i].x - this.riderX) > reach + (moons[i].size - 1) * 0.35) continue;
       this.taken.add(i);
       this.moons += 1;
+      this.run = this.combo === 0 ? 1 : this.run + 1;
+      this.lungeEmpty = false;
       this.combo = Math.min(COMBO_MOST, this.combo + 1);
       this.bestCombo = Math.max(this.bestCombo, this.combo);
       this.comboLeft = COMBO_TIME;
-      const worth = 50 * this.combo;
+      const worth = moons[i].worth * this.combo;
       this.points += worth;
       this.events.moon(i, worth);
     }
@@ -227,9 +257,9 @@ export class Ride {
       this.nextFall += 1;
     }
     while (this.nextCandle < falls.length && candleAt(falls[this.nextCandle].slot) - this.travelled < 1) {
-      const { side } = falls[this.nextCandle];
+      const { side, slot } = falls[this.nextCandle];
       this.nextCandle += 1;
-      if (this.rugX * side < -0.3) continue;
+      if (this.rugX * side < -clearOf(slot)) continue;
       this.bumps += 1;
       this.combo = 0;
       this.kick = 1;
@@ -244,22 +274,20 @@ export const ROCK_START = 62;
 export const FALL_START = 46;
 export const FALL_END = 33;
 
-export const candleAt = (slot: number): number => (slot + 0.5) * CANDLE_GAP;
-
-const RANKS: Array<[number, string]> = [
+/** Worst to best. The score alone decides, so a better score never gets a worse name. */
+export const RANKS: Array<[number, string]> = [
   [0, 'Carpet Burn'],
-  [700, 'Doormat Deputy'],
-  [1200, 'Lint Lassoer'],
-  [2500, 'Shag Wrangler'],
-  [4500, 'Tassel Tamer'],
-  [7500, 'Rug Whisperer'],
+  [1500, 'Doormat Deputy'],
+  [3000, 'Lint Lassoer'],
+  [5000, 'Shag Wrangler'],
+  [8000, 'Tassel Tamer'],
+  [12000, 'Sheriff of Shagpile'],
+  [17000, 'Rug Whisperer'],
 ];
 
-/** The silly name for a score. The last is kept for a rider who was still on the rug at the end. */
-export function rankFor(score: number, lasted: boolean): string {
-  let rank = RANKS[0][1];
-  RANKS.forEach(([least, name], i) => {
-    if (score >= least && (lasted || i < RANKS.length - 1)) rank = name;
-  });
+/** The place in `RANKS` a score has reached. */
+export function rankAt(score: number): number {
+  let rank = 0;
+  RANKS.forEach(([least], i) => { if (score >= least) rank = i; });
   return rank;
 }

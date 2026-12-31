@@ -1,16 +1,17 @@
 // All of the sound: a hoedown for plucked strings, tuba and spoons that speeds
-// up as the pulls get harder, and one noise for each thing that happens.
+// up and climbs a key with every act, and one noise for each thing that happens.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'creak' | 'yoink' | 'held' | 'buck' | 'moon' | 'swipe' | 'topple' | 'splat' | 'fall' | 'thud' | 'win' | 'go';
+export type SoundName = 'creak' | 'yoink' | 'held' | 'buck' | 'moon' | 'swipe' | 'topple' | 'splat' | 'fall' | 'thud' | 'win' | 'go' | 'act' | 'horse' | 'boing' | 'count' | 'rank' | 'miss';
 
 export interface Sound {
   /** Call every frame. `heat` is 0 to 1 through the round, `edge` is how close the rider is to coming off. */
-  update(dt: number, playing: boolean, heat: number, edge: number): void;
+  update(dt: number, playing: boolean, heat: number, edge: number, act: number): void;
   play(name: SoundName, step?: number): void;
 }
 
-const note = (semitones: number): number => 196 * Math.pow(2, semitones / 12);
+const pitch = (semitones: number): number => 196 * Math.pow(2, semitones / 12);
+const note = pitch;
 // One bar of sixteenths over each chord. null is a rest.
 const TUNE: Array<number | null> = [
   12, 16, 19, 16, 12, 16, 19, 21, 19, 16, 12, 16, 14, 12, 9, 7,
@@ -106,7 +107,8 @@ export function createSound(kit: Kit): Sound {
   let due = 0;
   let wasPlaying = false;
 
-  const beat = (at: number, heat: number): void => {
+  const beat = (at: number, heat: number, act: number): void => {
+    const note = (semitones: number): number => pitch(semitones + act);
     const bar = Math.floor(step / 16) % 4;
     const pick = TUNE[step % TUNE.length];
     if (pick !== null) {
@@ -123,12 +125,16 @@ export function createSound(kit: Kit): Sound {
       hiss(music, 'highpass', at, 1800, 1400, 0.07, 0.16);
       for (const up of [4, 7]) tone(music, 'square', at, note(ROOTS[bar] + up), note(ROOTS[bar] + up), 0.07, 0.035);
     }
+    // Every pair of hands on the rug joins the band: claps, then a cowbell, then hooves.
+    if (act > 0 && step % 8 === 4) for (const late of [0, 0.012, 0.026]) hiss(music, 'bandpass', at + late, 1500, 1100, 0.08, 0.3);
+    if (act > 1 && step % 4 === 0) { tone(music, 'square', at, 845, 840, 0.09, 0.05); tone(music, 'square', at, 565, 560, 0.09, 0.05); }
+    if (act > 2 && step % 4 !== 3) tone(music, 'sine', at, step % 4 === 0 ? 420 : 330, 150, 0.05, 0.24);
     if (heat > 0.4 && step % 2 === 1) hiss(music, 'highpass', at, 6000, 6000, 0.03, 0.08);
     step += 1;
   };
 
   return {
-    update(dt, playing, heat, edge) {
+    update(dt, playing, heat, edge, act) {
       const now = ctx.currentTime;
       if (playing && !wasPlaying) { step = 0; due = now + 0.05; }
       wasPlaying = playing;
@@ -139,7 +145,7 @@ export function createSound(kit: Kit): Sound {
       if (!playing) return;
       if (due < now - 0.3) due = now;
       while (due < now + 0.12) {
-        beat(due, heat);
+        beat(due, heat, act);
         due += 60 / (122 + heat * 52) / 4;
       }
     },
@@ -153,6 +159,32 @@ export function createSound(kit: Kit): Sound {
         case 'yoink':
           boing(now, 150, 0.55, 0.42);
           hiss(effects, 'bandpass', now, 500, 2600, 0.22, 0.6);
+          break;
+        case 'act':
+          hiss(effects, 'highpass', now, 7000, 2600, 0.7, 0.5);
+          [0, 4, 7, 12].forEach((n, i) => tone(effects, 'sawtooth', now + i * 0.06, note(n + at), note(n + at), i === 3 ? 0.42 : 0.1, 0.13));
+          tone(effects, 'sine', now, 150, 40, 0.4, 0.6);
+          break;
+        case 'horse':
+          // A neigh: a high note that shakes itself down the scale.
+          for (let i = 0; i < 9; i += 1) {
+            const fall = 1180 * Math.pow(0.91, i);
+            tone(effects, 'sawtooth', now + 0.1 + i * 0.075, fall * 1.13, fall * 0.9, 0.085, 0.15, 0.012);
+          }
+          hiss(effects, 'bandpass', now + 0.8, 1700, 420, 0.35, 0.3);
+          break;
+        case 'boing':
+          boing(now, 240, 0.34, 0.3);
+          break;
+        case 'count':
+          tone(effects, 'square', now, 660 + at * 110, 660 + at * 110, 0.12, 0.14);
+          tone(effects, 'triangle', now, 1320 + at * 220, 1320 + at * 220, 0.2, 0.16);
+          break;
+        case 'rank':
+          [0, 5, 9].forEach((n, i) => tone(effects, 'triangle', now + i * 0.06, note(24 + n), note(24 + n), 0.18, 0.16));
+          break;
+        case 'miss':
+          tone(effects, 'triangle', now, 300, 190, 0.14, 0.18);
           break;
         case 'held':
           tone(effects, 'square', now, 520, 520, 0.08, 0.09);
