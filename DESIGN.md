@@ -1,6 +1,6 @@
 # Rug Rodeo: design and validation
 
-Stage 2 of 3: depth. Everything here is read from the final source in `src/game`. To install,
+Stage 3 of 3: finished. Everything here is read from the final source in `src/game`. To install,
 preview and rebuild, see `README.md` (`npm install`, `npm run dev`, `npm run build`).
 
 ## Overview
@@ -45,6 +45,27 @@ Ranks, by score alone, so a better score never gets a worse name (`RANKS` in `ri
 0, Doormat Deputy 1,500, Lint Lassoer 3,000, Shag Wrangler 5,000, Tassel Tamer 8,000, Sheriff of
 Shagpile 12,000, Rug Whisperer 17,000. A new rank is announced in the notice line during play.
 
+### What answers each event
+
+Every event has a movement, a sound and a caption. They are wired in `events` in `src/game/index.ts`.
+
+| Event | On the view | Movement | Sound |
+| --- | --- | --- | --- |
+| Buck | Boing! Hup! Bonk! Wheee! Oof! at the tassels | rug jumps, rider squashes and springs, threads fly | thump and a bedspring squeak |
+| Butler winds up | HNG! growing to HNNNNG! over his hat | he squats, shivers and goes red | creak |
+| Pull | YOINK! up to MEGA YOINK! | a hump cracks down the rug like a whip, pullers stretch, eyes bulge, lens snaps in | boing, low thump, everybody shouts |
+| Pull held | Still on! +50 | green light | two notes up |
+| Grab | Gimme! Mine! Come here! | arm stretches to the moon | swipe |
+| Moon, or none | +points; Missed! or Swish! | torn paper, gold light, moon lands on the hat | chime, higher with the streak; a dull note |
+| Candle falls | TIMBER! | it rocks, drops, and wax flies | boom |
+| Candle hit | WAXED! | rug jumps the candle, moons fly off | splat, boing, groan |
+| Tassels save you | WHOA! SO CLOSE! NOT YET! | flung back on, threads fly | boing and a gasp |
+| New act | the act's caption | somebody runs in, flames leap, confetti | cymbal and chord, a neigh for the horse |
+| Rank up | Rank up: name (the kit's notice line) | the moons on the hat jump, gold scraps | three notes |
+| Last three seconds | 3! 2! 1! | flames leap | rising beeps |
+| Fall | OFF YOU GO! then RUG BURN! | somersault, pancake landing, hat spins off, pullers dance | slide whistle, thud, sad brass, the butler laughs |
+| Win | YEE-HAW! | rider bounces, pullers flop, confetti | fanfare, cheering and applause |
+
 The name is in the world twice: woven into the near end of the rug, always in view, and on lit gates
 across the hall that swing up like a cat flap as each act begins.
 
@@ -75,27 +96,45 @@ hit and each catch also throws its own colour of light over the rug (`flash` in 
   wide view, 64 px upright and 58 px on a phone on its side, never more than 26% of the free height,
   and shrunk to fit the width. Everything smaller is based on 34 px wide or 24 px on a phone.
 - Rug and gates: a slab serif stack, drawn into the texture.
-- Capitals are kept for shouts. Labels and point pops are sentence case.
+- Capitals are kept for shouts. Labels, bucks, grabs and point pops are sentence case.
+- Each big caption is tilted about two degrees, one way and then the other.
 
 ## Layout
 
 - The overlay is placed from `kit.hud.layout()` every frame and stays 6 to 8 px inside `free`.
 - One big caption at a time, at the top (`Overlay.shout`). Each has a rank: countdown over act, act
-  over hit, hit over pull. Smaller words keep under it and never overlap each other.
+  over hit, hit over pull. Smaller words keep under it, never
+  overlap each other and are never printed over the rider; one with no room is left out.
 - Field of view is 50 degrees in a wide view and opens to at most 74 in a narrow one. The camera
   backs up and rises as the crowd grows.
-- Title and end cameras move the people right of the card in a wide view and above it on a phone.
+- Title and end cameras move the people right of the card in a wide view, further right on a phone on
+  its side, and above the card on an upright phone. Candles beside the camera duck out of the end shot,
+  and a missed moon shrinks as it goes by, so nothing fills the view.
 - The first lesson names the device: A and D, "Drag here to lean", or "Left stick to lean".
 - Reduced motion: no shake, roll, lens snap, leaping flames, swaying candles or chasing bulbs;
   light on a hit is a fifth as bright; captions appear without slamming.
-- Quality: shadow map 2048 or 1024 (none at low), 220 or 90 scraps. Read once, at load.
+- Quality, followed whenever the player changes it (`fit` in `index.ts`): high has a 2048 shadow map, 260
+  scraps, glow and 4x smoothing; medium 1024, 180, glow and 2x; low has no shadows, 90 scraps, no glow
+  and two thirds of the hall.
 
 ## Elevation and shapes
 
 Depth is real: lit standard materials, most of them textured, reflect one generated room. One
 directional light casts the shadows, four lamps stand for the candles, a soft fill from the camera
-keeps faces readable, and one more lamp gives the flashes. People and animals are balls and capsules;
+keeps faces readable, and one more lamp gives the flashes. Flames,
+bulbs and flashes glow through a bloom pass; highlights are capped first, so that the shiny floor does
+not. A flash is placed above and in front of what it marks, so nobody is bleached by it. People and animals are balls and capsules;
 arms and legs are stretched to wherever the hands and feet have to be.
+
+## Sound
+
+All of it is made in `src/game/audio.ts` and runs through one limiter into `kit.audio.out`.
+
+- Bed in play: a hoedown for plucked strings, tuba and spoons, 122 to 174 beats a minute, up a key and
+  up an instrument with each act, over the rumble of the rug, which roughens near the edge.
+- Bed behind the menus: the same tune at 92, tuba, brushes and a soft pluck. It waits about two seconds
+  after a round, for the last laugh. A browser keeps it silent until the first key or tap.
+- Voices: saws through three vowel filters make the shouts, gasps, cheers and the butler's laugh.
 
 ## Components
 
@@ -117,27 +156,26 @@ To add something: put its timing in `ACTS`, its rule in `ride.ts` as an event, a
 ## Validation
 
 Headless Chromium with software rendering, against the built `dist/` served under a subpath. The
-scripts lived in `test/scratch` and are not delivered.
+scripts lived in `test/scratch` and are not delivered. Screenshots were taken with the clock stepped
+30 frames to the second. Input runs were in real time with the drawing calls left out.
 
 | Check | Result |
 | --- | --- |
 | `npx tsc --noEmit` | no errors |
 | `npm run build` | source check clean (17 files), build succeeded |
-| Play | the round is running on the first frames after Enter or a tap |
-| No input, 14 rounds in the browser | all lost, 15.6 to 20 s long, all Carpet Burn |
-| Rules alone, 1,200 rounds a bot | reacting in 0.35, 0.25, 0.18 and 0.12 s: 20%, 38%, 53% and 69% lasted; median scores 6,412, 9,449, 11,173 and 11,950 |
-| Shortest round of any bot | 14.0 s of play plus 1.25 s of falling |
-| Snapshot | whole scores, progress never fell |
-| Keyboard and mouse | arrows, A and D, mouse drag; Space and F grab; pause, resume, play again from zero, quit |
-| Touch, 390 x 844 | left thumb leans both ways, Grab with a second finger, pause button; Grab is 76 x 56 px |
-| Controller (simulated) | left stick leans both ways, A grabs |
-| Overlay over kit pieces | none in 313 sampled frames of a full round at each of 320 x 568, 390 x 844, 740 x 360 and 1440 x 900, and at 900 x 600 with reduced motion; also none at 1280 x 720 on the build before a last change to the phone's end camera |
-| Score visible | in every sampled frame |
-| Sideways scroll, console errors | none; one three.js deprecation warning from the kit's shadow setting |
-| Sound | present all round, highest level 0.28 of full scale (RMS) |
-| Game logic alone | held 60 frames a second with drawing left out |
-| Scene | about 350 draw calls and 250,000 triangles a frame, shadow pass included |
-| `taste.mjs` | every check passed but one, below |
+| Looked at, 1280 x 720, 390 x 844, 844 x 390 | title, lesson, every act, pulls, hits, falls, the win and the end card |
+| Keyboard, 1280 x 720 | whole rounds with the arrows and Space; pause stopped the clock, Enter went on; Enter played again |
+| Touch, 390 x 844 and 844 x 390 | whole rounds with a thumb dragging and a second finger on Grab; tap to play again |
+| Controller (simulated), 1280 x 720 | whole rounds, one of them won, with the left stick and A |
+| Overlay over the kit's pieces or the edge of the view | none, by reading the overlay's pixels on every fifth frame at the three sizes, at 320 x 568 with reduced motion and at 1280 x 720 with reduced motion and low quality |
+| No input | lost in every round tried, after 14.7 to 21.3 s |
+| Stage 2 balance runs (1,200 rounds a bot) | not repeated: `ride.ts`, `course.ts` and `acts.ts` are unchanged |
+| Sound | present all round; highest sample 0.93 of full scale, so nothing clips |
+| Network | the page, its script and its style sheet, and nothing else |
+| Console errors, sideways scroll | none; one three.js deprecation warning from the kit's shadow setting |
+| Script time a frame | about 6 ms on a slow four-core server, drawing calls left out |
+| Scene | 350 to 400 draw calls and about 250,000 triangles a frame, shadow pass included |
+| `taste.mjs` | 15 of 16 checks passed on the final build; the other is the kit card, below |
 
 ### Better Interface review
 
@@ -147,21 +185,28 @@ scripts lived in `test/scratch` and are not delivered.
 | Layout | Checked at the sizes above | see fixes |
 | Writing | Checked | verb labels; captions of one to three words; endings say what happened |
 | Typography | Checked | captions shrink to fit at 320 px |
-| Colors | Partly | probe passed text on solid colours; text over the 3D view is outlined, not measured |
+| Colors | Partly | text over the 3D view is outlined, not measured |
 | UI | Checked | one kit finding, below |
 
-Fixed while building:
+Fixed in this stage:
 
-- High: a gate passed through the raised camera and filled the view; gates now swing up (`src/game/signs.ts:18`).
-- Medium: scraps and a fallen candle's flame filled the view near the lens (`src/game/confetti.ts:6`, `src/game/ballroom.ts:259`).
-- Medium: point pops printed over one another (`src/game/overlay.ts:145`).
-- Medium: a caption swelled over the objective line as it landed (`src/game/overlay.ts:159`).
-- Medium: on a phone the winner was cut off by the top of the view (`src/game/index.ts`, `look`).
-- Medium: a faller could be given a worse rank than a lower score (`src/game/ride.ts`, `rankAt`).
-- Low: "Missed!" showed with no moon in reach (`src/game/index.ts:196`).
+- High: a missed moon flew past the lens and covered the rug (`src/game/ballroom.ts:297`).
+- High: flashes bleached the winner and the pullers white (`src/game/index.ts:167`).
+- Medium: a candle could stand between the camera and the winner (`src/game/ballroom.ts:254`).
+- Medium: point pops were printed over the rider (`src/game/overlay.ts:132`).
+- Medium: the title card covered the rider on a phone on its side (`src/game/index.ts:378`).
+- Medium: on an upright phone the winner's hat was cut off and the faller sat behind the card (`src/game/index.ts:388`).
+- Medium: bucks and grabs had no caption (`src/game/index.ts:40`).
+- Low: a faint lean arrow looked muddy over the floor (`src/game/overlay.ts:113`).
+- Low: no sound behind the menus (`src/game/audio.ts:174`).
+- Low: quality changes did not reach shadows and scraps until a reload (`src/game/index.ts:150`).
 
 ### Limitations
 
+- Frame rate on a real graphics card was not measured: this machine has none. The 30 frames a second
+  at 1280 x 720 is expected from the script time and the size of the scene, not proven. If a machine
+  falls behind, the kit lowers the resolution, and Low quality drops shadows, glow and a third of the hall.
+- Sound was measured, not listened to.
 - The probe's failed check is a border and a shadow together on the kit's card, in the protected
   `src/platform/shell.css`. The page's zoom lock is also the kit's (`index.html`).
 - `index.html` is protected, so the title, description, favicon and share tags were added to
@@ -169,5 +214,5 @@ Fixed while building:
 - The share image is embedded as data, because the game may not add image files. Most sites that
   unfurl links ignore embedded images; a real share card needs a hosted picture.
 - At 320 x 568 the end card covers most of the view, so the people behind it are mostly hidden.
-- Not tested: a physical phone, a real controller, Safari or Firefox, a screen reader, sound by ear,
-  how hard it feels to real players, and frame rate on a real graphics card.
+- Not tested: a physical phone, a real controller, Safari or Firefox, a screen reader, and how hard it
+  feels to real players.

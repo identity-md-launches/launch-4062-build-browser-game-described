@@ -21,12 +21,16 @@ export const GREEN = 0x2bff66;
 
 export interface Ballroom {
   group: THREE.Group;
+  /** How bright the two nearest lamps are. The title turns them down, or the butler goes green. */
+  lamplight: number;
   setCourse(course: Course): void;
   /** Draw the room `travelled` metres in. `flare` is 0 to 1: every flame leaps. Once the ride is `over`
    * the camera drops low, and whatever would drift between it and the rider shrinks away. */
   update(travelled: number, time: number, taken: Set<number>, act: number, flare: number, over: boolean): void;
   /** How high to jump at a place in the room to clear a candle lying across it. */
   hurdle(x: number, z: number, tall: number): number;
+  /** Low quality: draw less of the far end of the hall. */
+  thin(low: boolean): void;
 }
 
 /** A paper crescent, lying in the x and y plane. */
@@ -140,7 +144,7 @@ export function buildBallroom(kit: Kit): Ballroom {
   for (const side of [-1, 1]) {
     const colour = side < 0 ? RED : GREEN;
     const waxMaterial = new THREE.MeshStandardMaterial({ color: side < 0 ? 0xb3101c : 0x0c7a3a, map: wax, bumpMap: wax, bumpScale: 0.8, roughness: 0.38, emissive: colour, emissiveIntensity: 0.1 });
-    const flameMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(side < 0 ? 0xffa030 : 0xd8ff50).multiplyScalar(1.5), fog: false });
+    const flameMaterial = new THREE.MeshBasicMaterial({ color: new THREE.Color(side < 0 ? 0xffa030 : 0xd8ff50).multiplyScalar(2.4), fog: false });
     const haloMaterial = new THREE.SpriteMaterial({ map: glow, color: colour, blending: THREE.AdditiveBlending, depthWrite: false, fog: false });
     const row: CandleParts[] = [];
     for (let i = 0; i < SLOTS; i += 1) {
@@ -203,13 +207,22 @@ export function buildBallroom(kit: Kit): Ballroom {
   let course: Course = { moons: [], falls: [] };
   let doomed = new Map<number, number>();
   let gone = 0;
+  let shown = SLOTS;
+  /** 0 to 1 once the ride is over: how far the candles beside the camera have ducked out of the picture. */
+  let ducked = 0;
   const order: number[] = [];
 
   return {
     group,
+    lamplight: 1,
     setCourse(next) {
       course = next;
       doomed = new Map(next.falls.map((fall) => [fall.slot, fall.side]));
+    },
+    thin(low) {
+      shown = low ? SLOTS - 4 : SLOTS;
+      sets.forEach((set, i) => { set.visible = i < shown; });
+      candles.forEach((row) => row.forEach(({ pivot }, i) => { pivot.visible = i < shown; }));
     },
     hurdle(x, z, tall) {
       let jump = 0;
@@ -224,6 +237,7 @@ export function buildBallroom(kit: Kit): Ballroom {
     },
     update(travelled, time, taken, act, flare, over) {
       gone = travelled;
+      ducked = over ? Math.min(1, ducked + 0.06) : 0;
       // From the third act on, the candles that are staying up sway to the music.
       const tipsy = kit.reducedMotion ? 0 : Math.max(0, act - 1) * 0.022;
       floorMap.offset.y = (travelled / FLOOR_TILE) % 1;
@@ -237,7 +251,8 @@ export function buildBallroom(kit: Kit): Ballroom {
           const part = row[i];
           const big = candleSize(slot);
           part.pivot.position.set(side * CANDLE_X, 0, -at);
-          part.pivot.scale.setScalar(over && doomed.get(slot) === side ? big * Math.max(0.001, Math.min(1, (at + 3.5) / 2.5)) : big);
+          const duck = Math.max(0.001, Math.min(1, (at + (doomed.get(slot) === side ? 3.5 : 1.5)) / 2.5));
+          part.pivot.scale.setScalar(big * (1 + (duck - 1) * ducked));
           // A doomed candle rocks, then goes over towards the middle of the room.
           let angle = Math.sin(time * 7 + slot * 1.3) * tipsy;
           const falls = doomed.get(slot) === side;
@@ -258,7 +273,7 @@ export function buildBallroom(kit: Kit): Ballroom {
           // A flame goes out as it reaches the rug, before it is in the player's eyes.
           part.flame.visible = !falls || at > 2;
           part.halo.scale.setScalar(5.6 + flicker + flare * 4);
-          part.warning.visible = falls && at < ROCK_START && at > -8;
+          part.warning.visible = i < shown && falls && at < ROCK_START && at > -8;
           if (part.warning.visible) {
             part.warning.position.set(side * (CANDLE_X - ((CANDLE_TALL + 1.4) * big) / 2), 0.03, -at);
             part.warning.scale.setScalar(big);
@@ -277,14 +292,19 @@ export function buildBallroom(kit: Kit): Ballroom {
         if (!hung.visible) return;
         const moon = course.moons[order[k]];
         hung.position.set(moon.x, moon.y, -(moon.at - travelled));
-        hung.rotation.z = Math.sin(time * 1.9 + order[k]) * 0.05;
+        hung.rotation.z = Math.sin(time * 2.4 + order[k]) * 0.09;
         hung.visible = !over || moon.at - travelled > 1.5;
-        hung.children[0].scale.setScalar(moon.size);
+        // One that got away shrinks as it goes by, or it would fill the view, and swells a little as it comes up.
+        const ahead = moon.at - travelled;
+        const near = Math.max(0, 1 - Math.abs(ahead - 3) / 6);
+        const past = Math.min(1, Math.max(0.001, (ahead + 3.4) / 2.6));
+        hung.children[0].scale.setScalar(moon.size * past * (1 + near * 0.12 * Math.sin(time * 13)));
+        hung.children[1].visible = past > 0.9;
         hung.children[1].position.y = moon.size * 0.58;
         hung.children[0].rotation.y = Math.sin(time * 2.2 + order[k] * 1.7) * 0.45;
       });
 
-      lamps.forEach((lamp, i) => { lamp.intensity = (i < 2 ? 80 : 300) * (1 + flare * 0.9) * (1 + Math.sin(time * 9 + i * 2) * 0.05 + Math.sin(time * 15.7 + i) * 0.03); });
+      lamps.forEach((lamp, i) => { lamp.intensity = (i < 2 ? 80 * this.lamplight : 300) * (1 + flare * 0.9) * (1 + Math.sin(time * 9 + i * 2) * 0.05 + Math.sin(time * 15.7 + i) * 0.03); });
     },
   };
 }

@@ -34,6 +34,9 @@ export class Pile {
   /** One more on top. With no room left, it lands and the rest bounce. */
   add(): void { this.count = Math.min(MOST, this.count + 1); this.pop = 1; }
 
+  /** The whole stack jumps. */
+  cheer(): void { this.pop = 1; }
+
   /** Lose this many, thrown up and out. */
   drop(many: number): void {
     for (let n = 0; n < many && this.count > 0; n += 1) {

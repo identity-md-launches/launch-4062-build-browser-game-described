@@ -9,6 +9,11 @@
 // the people people.ts, horse.ts and crowd.ts, the words on the view overlay.ts, the sound audio.ts.
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Game, GameDefinition, InputState, Kit } from '../platform/kit/types';
 import { ACTS, ROUND } from './acts';
 import { createSound } from './audio';
@@ -31,6 +36,9 @@ const WIN_TIME = 1.35;
 const PAPER = [0xffe9a0, 0xffd257, 0xffffff];
 const PARTY = [RED, GREEN, 0xffd257, 0xffffff, 0x8fd3f0];
 
+/** What a buck, and a grab, sound like in print. */
+const BUCKS = ['Boing!', 'Hup!', 'Bonk!', 'Wheee!', 'Oof!'];
+const GRABS = ['Gimme!', 'Mine!', 'Come here!'];
 const SAVES = ['WHOA!', 'SO CLOSE!', 'NOT YET!'];
 const WHO_PULLED = [
   'The butler pulled and you forgot to lean back.',
@@ -42,10 +50,18 @@ const WHO_PULLED = [
 /** Each act is a different colour. */
 const ACT_LIGHT = ['#fff3d0', '#ffb14a', '#ff9ccf', '#ffd23f', '#ff7a5c'];
 
+/** Takes the top off the brightest spots, so that a shiny floor does not glow like a flame. */
+const CAP = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: 'uniform sampler2D tDiffuse; varying vec2 vUv; void main() { vec4 c = texture2D(tDiffuse, vUv); gl_FragColor = vec4(min(c.rgb, vec3(2.6)), 1.0); }',
+};
+
 function setup(kit: Kit): Game {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x1c0f22);
-  scene.fog = new THREE.Fog(0x1c0f22, 32, 118);
+  const haze = new THREE.Fog(0x1c0f22, 32, 118);
+  scene.fog = haze;
   const generator = new THREE.PMREMGenerator(kit.renderer);
   scene.environment = generator.fromScene(new RoomEnvironment(), 0.04).texture;
   scene.environmentIntensity = 0.32;
@@ -58,8 +74,6 @@ function setup(kit: Kit): Game {
   key.position.set(3, 13, 5);
   key.target.position.set(0, 0, -5);
   key.castShadow = true;
-  const shadowSize = kit.quality === 'high' ? 2048 : 1024;
-  key.shadow.mapSize.set(shadowSize, shadowSize);
   key.shadow.camera.left = -13;
   key.shadow.camera.right = 13;
   key.shadow.camera.top = 26;
@@ -80,7 +94,7 @@ function setup(kit: Kit): Game {
   const puller = crowd.butler;
   const pile = new Pile(kit);
   const signs = buildSigns(kit);
-  const confetti = new Confetti(kit.quality === 'low' ? 90 : 220);
+  const confetti = new Confetti(260);
   // Every hit and every catch throws its own colour of light over the pair of them.
   const burst = new THREE.PointLight(0xffffff, 0, 16, 1.6);
   scene.add(room.group, signs.group, rug.group, rider.group, crowd.group, pile.mesh, confetti.mesh, burst);
@@ -118,17 +132,42 @@ function setup(kit: Kit): Game {
   let punch = 0;
   let baseFov = 50;
   let grabbing = false;
+  let bucks = 0;
+  let grabs = 0;
+  /** The quality setting the scene is built for just now. */
+  let built = '';
+  let composer: EffectComposer | null = null;
+  const sized = new THREE.Vector2();
+  const composed = new THREE.Vector2();
   let grabMoon = -1;
   let rank = 0;
   const grabAt = new THREE.Vector3();
 
   const jolt = (amount: number): void => { if (!kit.reducedMotion) shake = Math.max(shake, amount); };
   const shout = (text: string, at: THREE.Vector3, colour?: string, size?: number): void => overlay.pop(text, at, camera, colour, size);
+
+  /** Shadows, scraps and the length of the hall follow the player's quality setting, which can change between rounds. */
+  const fit = (): void => {
+    if (built === kit.quality) return;
+    built = kit.quality;
+    const size = built === 'high' ? 2048 : 1024;
+    key.shadow.mapSize.set(size, size);
+    key.shadow.map?.dispose();
+    key.shadow.map = null;
+    confetti.limit = built === 'low' ? 90 : built === 'medium' ? 180 : 260;
+    room.thin(built === 'low');
+    haze.near = built === 'low' ? 22 : 32;
+    haze.far = built === 'low' ? 70 : 118;
+    composer?.passes.forEach((pass) => pass.dispose());
+    composer?.dispose();
+    composer = null;
+  };
   /** Light from a place, gone in a third of a second. Less motion: a faint glow and no leap of the candles. */
   const flash = (at: THREE.Vector3, colour: THREE.ColorRepresentation, power: number, leap = 0): void => {
-    burst.position.set(at.x, Math.max(1.6, at.y + 0.4), at.z + 0.8);
+    // Up and towards the camera: any closer and it would bleach whoever is standing there.
+    burst.position.set(at.x, Math.max(2.6, at.y + 1.6), at.z + 2.4);
     burst.color.set(colour);
-    bright = power * (kit.reducedMotion ? 0.2 : 1);
+    bright = Math.min(48, power * 0.42) * (kit.reducedMotion ? 0.2 : 1);
     glow = 0.34;
     if (!kit.reducedMotion) flare = Math.max(flare, leap);
   };
@@ -152,7 +191,7 @@ function setup(kit: Kit): Game {
       flash(spot, 0xffd23f, 60);
       spot.x += side * 0.5;
       spot.y = 0.8;
-      confetti.burst(spot, 16, 4, 0.16, [0xf3dc9a, 0xa81c2e]);
+      confetti.burst(spot, 22, 5, 0.2, [0xf3dc9a, 0xa81c2e]);
       pile.drop(3);
     },
     count(seconds) {
@@ -179,7 +218,15 @@ function setup(kit: Kit): Game {
       flash(spot, 0x9dffb0, 40);
       shout(`Still on! +${points}`, spot, '#9dffb0', 0.8);
     },
-    buck() { sound.play('buck'); jolt(0.09); },
+    buck() {
+      sound.play('buck', bucks);
+      jolt(0.12);
+      // Printed at the tassels, and dropped as the rug goes on.
+      rug.group.localToWorld(spot.set(bucks % 2 ? 0.9 : -0.9, 0.1, RUG_LONG / 2 + 0.3));
+      confetti.burst(spot, 4, 2.4, 0.12, [0xcbb49a, 0xf3dc9a]);
+      overlay.pop(BUCKS[bucks % BUCKS.length], spot, camera, '#fff3d0', 0.62, -30);
+      bucks += 1;
+    },
     moon(index, points) {
       sound.play('moon', ride.combo);
       const moon = ride.course.moons[index];
@@ -193,13 +240,17 @@ function setup(kit: Kit): Game {
     },
     missed() {
       sound.play('miss');
-      if (grabMoon >= 0) shout('Missed!', grabAt, '#fff3d0', 0.8);
+      shout(grabMoon >= 0 ? 'Missed!' : 'Swish!', grabAt, '#fff3d0', 0.8);
     },
     toppled(side) {
       sound.play('topple');
       jolt(0.14);
       spot.set(side * 3.4, 3.4, -30);
-      shout('TIMBER!', spot, side < 0 ? '#ff8a78' : '#8dffae', 1);
+      shout('TIMBER!', spot, side < 0 ? '#ff8a78' : '#8dffae', 1.15);
+      // Wax everywhere.
+      spot.set(side * 1.5, 0.6, -30);
+      confetti.burst(spot, 22, 8, 0.6, [side < 0 ? RED : GREEN]);
+      if (!kit.reducedMotion) flare = Math.max(flare, 0.5);
     },
     bumped(from) {
       sound.play('splat');
@@ -224,6 +275,10 @@ function setup(kit: Kit): Game {
       spot.copy(rider.at);
       spot.y += 1;
       flash(spot, 0xfff3d0, 26);
+      spot.x += lungeSide * 0.9;
+      spot.y += 0.6;
+      shout(GRABS[grabs % GRABS.length], spot, '#fff3d0', 0.7);
+      grabs += 1;
     },
     fell(to) {
       now = 'fall';
@@ -243,10 +298,12 @@ function setup(kit: Kit): Game {
       since = 0;
       why = 'Thirty seconds. The butler, the chef, grandma and the horse all need a lie down.';
       overlay.shout('YEE-HAW!', '#ffd23f', 5, WIN_TIME);
-      flash(rider.at, 0xffd257, 240, 1);
+      // Lit from well over his head: this is the picture of the winner.
+      spot.set(ride.rugX, 6, 3);
+      flash(spot, 0xffd257, 150, 1);
       sound.play('win');
-      spot.set(ride.rugX, 2.4, -0.5);
-      confetti.burst(spot, 80, 8, 0.24, PARTY);
+      spot.set(ride.rugX, 4.6, -1.5);
+      confetti.burst(spot, 110, 9, 0.26, PARTY);
     },
   };
   let ride = new Ride(Math.random, events);
@@ -273,6 +330,7 @@ function setup(kit: Kit): Game {
       roll: clamp(-ride.shove * 0.075 - ride.lean * 0.13, -0.5, 0.5) * eased * (1 - gone),
       pitch: (wave + ride.kick * (0.1 + act * 0.02) * calm - heave * 0.08) * (1 - gone) + gone * 0.55,
       lift: 0.52 + bump + ride.kick * buck * calm * eased + Math.sin(time * 4.3) * 0.05 * eased + gone * 0.75 - (now === 'win' ? Math.min(0.35, since * 0.7) : 0),
+      snap: riding && ride.pullPhase === 'pull' ? ride.pullAt : 0,
       ripple: ((0.055 + ride.heat * 0.05 + heave * 0.05) * eased + 0.012) * (1 + gone * 0.7),
       time,
     });
@@ -304,6 +362,7 @@ function setup(kit: Kit): Game {
     flare = Math.max(0, flare - dt * 2.2);
     glow = Math.max(0, glow - dt);
     burst.intensity = bright * (glow / 0.34);
+    room.lamplight = now === 'attract' ? 0.4 : 1;
     signs.update(travelled, time, Math.max(flare, now === 'win' ? 1 : 0), kit.reducedMotion);
     room.update(travelled, time, ride.taken, act, flare, now === 'fall' || now === 'win');
     confetti.update(dt, drift);
@@ -315,17 +374,18 @@ function setup(kit: Kit): Game {
     if (now === 'attract') {
       const turn = 0.72 + (kit.reducedMotion ? 0 : Math.sin(time * 0.25) * 0.2);
       // The card stands on the left of a wide view and in the middle of a narrow one: keep the pair clear of it.
-      const aside = upright ? 0 : 3.6;
-      const back = upright ? 9.8 : 9;
+      const side = kit.hud.layout().shape === 'short';
+      const aside = upright ? 0 : side ? 5.3 : 3.6;
+      const back = upright ? 9.8 : side ? 10 : 9;
       eyeGoal.set(ride.rugX + Math.sin(turn) * back, 3, -1.4 + Math.cos(turn) * back);
       aimGoal.set(ride.rugX - Math.cos(turn) * aside, upright ? -3.5 : 1.3, -1.4 + Math.sin(turn) * aside);
     } else if (now === 'fall' || now === 'win') {
       // The same for the end card: whoever is on the floor lies to its right, or above it on a phone.
-      const back = upright ? (now === 'fall' ? 10 : 13) : now === 'fall' ? 6.4 : 8;
+      const back = upright ? (now === 'fall' ? 10 : ended ? 16.5 : 13) : now === 'fall' ? 6.4 : 8;
       const half = Math.tan(THREE.MathUtils.degToRad(baseFov / 2)) * camera.aspect * back;
       const x = rider.at.x - (upright ? -0.4 : half * 0.52);
       eyeGoal.set(x, 3, 1.2 + back);
-      aimGoal.set(x, upright ? (ended ? 3 - back * 0.76 : 1.6) : now === 'fall' ? 0.5 : 0.9, 1.2);
+      aimGoal.set(x, upright ? (ended ? 3 - back * (now === 'fall' ? 0.84 : 0.7) : 1.6) : now === 'fall' ? 0.5 : 0.9, 1.2);
     } else {
       // Up and back as the crowd grows, to keep them all in the picture.
       const crew = ride.act + (ride.act > 3 ? 1 : 0);
@@ -347,6 +407,7 @@ function setup(kit: Kit): Game {
     camera.lookAt(aim);
     fill.position.copy(eye);
     fill.target.position.set(ride.rugX, 1, -2);
+    fill.intensity = now === 'ride' ? 1.1 : 1.7;
     if (now === 'ride' && !kit.reducedMotion) camera.rotateZ(-ride.lean * 0.035);
     camera.updateMatrixWorld();
   };
@@ -359,7 +420,11 @@ function setup(kit: Kit): Game {
     if (reached > rank) {
       rank = reached;
       kit.hud.say(`Rank up: ${RANKS[rank][1]}`, 1.8);
-      if (now === 'ride') sound.play('rank');
+      if (now === 'ride') {
+        sound.play('rank');
+        pile.cheer();
+        confetti.burst(rider.crown, 18, 5, 0.2, [0xffd257, 0xffffff]);
+      }
     }
     kit.hud.meter('grip', 'Grip', now === 'fall' ? 0 : 1 - Math.min(1, Math.abs(ride.slip)));
   };
@@ -431,6 +496,7 @@ function setup(kit: Kit): Game {
     rank = 0;
   };
 
+  fit();
   newRide(false);
   show(0);
   look(0, true);
@@ -440,6 +506,9 @@ function setup(kit: Kit): Game {
     camera,
 
     start() {
+      fit();
+      bucks = 0;
+      grabs = 0;
       newRide(true);
       overlay.clear();
       now = 'ride';
@@ -515,6 +584,25 @@ function setup(kit: Kit): Game {
           candlesHit: ride.bumps, secondsLeft: Math.max(0, ROUND - ride.time), roundSeconds: ROUND,
         },
       };
+    },
+
+    /** Flames, bulbs and flashes glow. Low quality draws the scene straight to the view. */
+    render(renderer: THREE.WebGLRenderer) {
+      fit();
+      if (kit.quality === 'low') { renderer.render(scene, camera); return; }
+      renderer.getDrawingBufferSize(sized);
+      if (!composer) {
+        const target = new THREE.WebGLRenderTarget(sized.x, sized.y, { type: THREE.HalfFloatType, samples: kit.quality === 'high' ? 4 : 2 });
+        composer = new EffectComposer(renderer, target);
+        composer.setPixelRatio(1);
+        composer.addPass(new RenderPass(scene, camera));
+        composer.addPass(new ShaderPass(CAP));
+        composer.addPass(new UnrealBloomPass(new THREE.Vector2(sized.x / 2, sized.y / 2), 0.2, 0.15, 1.5));
+        composer.addPass(new OutputPass());
+        composed.set(0, 0);
+      }
+      if (!composed.equals(sized)) { composed.copy(sized); composer.setSize(sized.x, sized.y); }
+      composer.render();
     },
 
     resize(width: number, height: number) {

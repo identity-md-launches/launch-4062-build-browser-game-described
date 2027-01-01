@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import type { HudLayout } from '../platform/kit/types';
 
 /** The one big caption, which slams in at the top. A lower `rank` never replaces a higher one still showing. */
-interface Headline { text: string; colour: string; age: number; lasts: number; rank: number }
-interface Pop { text: string; x: number; y: number; age: number; size: number; colour: string }
+interface Headline { text: string; colour: string; age: number; lasts: number; rank: number; tilt: number }
+interface Pop { text: string; x: number; y: number; age: number; size: number; colour: string; rise: number }
 /** The box the overlay may draw in. */
 interface Field { left: number; top: number; right: number; bottom: number }
 
@@ -36,6 +36,8 @@ const POP_TIME = 1.05;
 export class Overlay {
   private pops: Pop[] = [];
   private headline: Headline | null = null;
+  /** Each caption leans the other way from the last. */
+  private tilt = 1;
   /** What has been drawn so far this frame, for the pops to keep clear of. */
   private placed: Field[] = [];
   private seen = new THREE.Vector3();
@@ -56,13 +58,15 @@ export class Overlay {
 
   shout(text: string, colour = CREAM, rank = 1, lasts = 0.95): void {
     if (this.headline && this.headline.rank > rank) return;
-    this.headline = { text, colour, age: 0, lasts, rank };
+    this.tilt = -this.tilt;
+    this.headline = { text, colour, age: 0, lasts, rank, tilt: this.tilt };
   }
 
-  pop(text: string, at: THREE.Vector3, camera: THREE.PerspectiveCamera, colour = CREAM, size = 1): void {
+  /** `rise` is in pixels a second; below zero it sinks. */
+  pop(text: string, at: THREE.Vector3, camera: THREE.PerspectiveCamera, colour = CREAM, size = 1, rise = 46): void {
     const { x, y } = this.project(at, camera);
-    if (this.pops.length > 4) this.pops.shift();
-    this.pops.push({ text, x, y, age: 0, size, colour });
+    if (this.pops.length > 5) this.pops.shift();
+    this.pops.push({ text, x, y, age: 0, size, colour, rise });
   }
 
   draw(dt: number, state: OverlayState): void {
@@ -89,8 +93,8 @@ export class Overlay {
         const size = Math.min(shape === 'wide' ? 104 : shape === 'short' ? 58 : 64, tall * 0.26);
         const slam = state.steady ? 1 : 1 + Math.pow(Math.max(0, 1 - line.age * 6), 2) * 0.9 + Math.sin(Math.min(1, line.age * 3) * Math.PI) * 0.05;
         const jiggle = state.steady ? 0 : Math.sin(line.age * 46) * size * 0.06 * Math.max(0, 1 - line.age * 3);
-        this.words(ctx, line.text, (field.left + field.right) / 2 + jiggle, field.top + size * 0.66, size, line.colour, Math.min(1, (line.lasts - line.age) * 6), field, slam);
-        field.top += size * 1.3;
+        this.words(ctx, line.text, (field.left + field.right) / 2 + jiggle, field.top + size * 0.66, size, line.colour, Math.min(1, (line.lasts - line.age) * 6), field, slam, false, line.tilt * 0.035);
+        field.top += size * 1.36;
       }
     }
 
@@ -106,7 +110,7 @@ export class Overlay {
       const show = Math.max(called, state.lesson * 0.95);
       if (show < 0.05) continue;
       const beat = state.steady ? 0 : Math.sin(state.time * (called > 0.2 ? 20 : 7)) * 0.5 + 0.5;
-      this.arrow(ctx, middle + side * (apart + beat * big * 0.12), line, side, big * (0.8 + called * 0.25), show, called > 0.2 ? WARN : CREAM);
+      this.arrow(ctx, middle + side * (apart + beat * big * 0.12), line, side, big * (0.8 + called * 0.25), show * 2.2, called > 0.2 ? WARN : CREAM);
       const ax = middle + side * apart;
       this.placed.push({ left: ax - big * 0.75, right: ax + big * 0.75, top: line - big * 0.7, bottom: line + big * 0.7 });
       if (state.lesson > 0.3 && state.device === 'keyboard') {
@@ -118,22 +122,28 @@ export class Overlay {
       else this.words(ctx, state.device === 'gamepad' ? 'Left stick to lean' : 'Lean!', middle + apart, line - big * 1.15, base, CREAM, state.lesson, field);
     }
 
-    // The butler winds up: a mark over his hat, growing.
+    // The butler winds up: a grunt over his hat, longer and louder until he lets go.
     if (state.windup > 0) {
       const at = this.project(state.puller, state.camera);
-      this.words(ctx, '!', at.x, at.y, base * (1.1 + state.windup * 1.1), '#ff5a3c', 1, field);
+      const shiver = state.steady ? 0 : Math.sin(state.time * 60) * state.windup * 5;
+      this.words(ctx, `H${'N'.repeat(1 + Math.floor(state.windup * 4))}G!`, at.x + shiver, at.y, base * (0.8 + state.windup * 0.75), '#ff7a5c', 1, field);
     }
+
+    // Nothing smaller is printed over the rider.
+    const crown = this.project(this.seen.copy(state.rider).setY(state.rider.y + 1.75), state.camera);
+    const high = Math.max(20, rider.y - crown.y);
+    this.placed.push({ left: rider.x - high * 0.42, right: rider.x + high * 0.42, top: crown.y, bottom: rider.y + high * 0.2 });
 
     this.pops = this.pops.filter((pop) => pop.age < POP_TIME);
     for (const pop of this.pops) {
       pop.age += dt;
       const grow = state.steady ? 1 : Math.min(1, pop.age * 9) * (1 + Math.max(0, 0.18 - pop.age) * 2.4);
-      this.words(ctx, pop.text, pop.x, pop.y - pop.age * 46, base * pop.size * grow, pop.colour, Math.min(1, (POP_TIME - pop.age) * 3), field, 1, true);
+      this.words(ctx, pop.text, pop.x, pop.y - pop.age * pop.rise, base * pop.size * grow, pop.colour, Math.min(1, (POP_TIME - pop.age) * 3), field, 1, true);
     }
   }
 
   /** One line of outlined lettering, shrunk and moved as needed to stay in the field. */
-  private words(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, fill: string, alpha: number, field: Field, zoom = 1, giveWay = false): void {
+  private words(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, fill: string, alpha: number, field: Field, zoom = 1, giveWay = false, tilt = 0): void {
     let px = Math.max(8, size);
     const set = (): number => { ctx.font = `900 ${px.toFixed(1)}px ${FACE}`; return ctx.measureText(text).width + px * 0.3; };
     let room = set();
@@ -143,20 +153,29 @@ export class Overlay {
     let cy = Math.min(Math.max(y, field.top + px * 0.65), field.bottom - px * 0.65);
     const box = (): Field => ({ left: cx - room / 2, right: cx + room / 2, top: cy - px * 0.58, bottom: cy + px * 0.58 });
     if (giveWay) {
-      // A newer word goes below whatever is already there, and is left out if there is no room at all.
-      for (let tries = 0; tries < 6; tries += 1) {
-        const mine = box();
-        const hit = this.placed.find((other) => other.left < mine.right && other.right > mine.left && other.top < mine.bottom && other.bottom > mine.top);
-        if (!hit) break;
-        cy = hit.bottom + px * 0.6;
+      // A newer word goes above whatever is already there, or else below it, and is left out if there is no room at all.
+      const start = cy;
+      let clear = false;
+      for (const way of [-1, 1]) {
+        cy = start;
+        for (let tries = 0; tries < 7 && !clear; tries += 1) {
+          const mine = box();
+          const hit = this.placed.find((other) => other.left < mine.right && other.right > mine.left && other.top < mine.bottom && other.bottom > mine.top);
+          if (!hit) clear = true;
+          else cy = way < 0 ? hit.top - px * 0.6 : hit.bottom + px * 0.6;
+        }
+        if (clear && cy > field.top + px * 0.5 && cy < field.bottom - px * 0.5) break;
+        clear = false;
       }
-      if (cy > field.bottom - px * 0.5) return;
+      if (!clear) return;
     }
     this.placed.push(box());
     // A line that slams in may not swell past the sides.
     const grow = Math.min(zoom, wide / room);
     ctx.save();
     ctx.translate(cx, cy + (grow - 1) * px * 0.65); // it swells downwards, away from the readouts above
+    // Tilted, but no further than the room over it allows.
+    ctx.rotate(tilt * Math.min(1, (px * 3.4) / room));
     ctx.scale(grow, grow);
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
     ctx.lineWidth = px * 0.24;

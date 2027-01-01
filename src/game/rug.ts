@@ -22,6 +22,8 @@ export interface RugPose {
   lift: number;
   /** Size of the ripples. */
   ripple: number;
+  /** 0 to 1: a hump runs down the cloth from the end that was pulled. 0 when there is none. */
+  snap: number;
   time: number;
 }
 
@@ -31,7 +33,7 @@ export class Rug {
   private flat: Float32Array;
   private positions: THREE.BufferAttribute;
   private tassels: THREE.InstancedMesh;
-  private pose: RugPose = { x: 0, z: 0, yaw: 0, roll: 0, pitch: 0, lift: 0.5, ripple: 0.1, time: 0 };
+  private pose: RugPose = { x: 0, z: 0, yaw: 0, roll: 0, pitch: 0, lift: 0.5, ripple: 0.1, snap: 0, time: 0 };
   private spare = new THREE.Object3D();
 
   constructor(kit: Kit) {
@@ -55,9 +57,11 @@ export class Rug {
   }
 
   private height(x: number, z: number): number {
-    const { ripple, time } = this.pose;
+    const { ripple, snap, time } = this.pose;
     const free = 0.55 + 0.45 * Math.min(1, (z + RUG_LONG / 2) / RUG_LONG); // the held end moves least
-    return (Math.sin(z * 2.1 + time * 11) + Math.sin(z * 1.2 + x * 1.4 + time * 7.3) * 0.6) * ripple * free;
+    const from = z + RUG_LONG / 2 - snap * (RUG_LONG + 1.6) + 0.5;
+    const hump = snap > 0 ? Math.exp(-from * from * 2.6) * 0.46 : 0;
+    return hump + (Math.sin(z * 2.1 + time * 11) + Math.sin(z * 1.2 + x * 1.4 + time * 7.3) * 0.6) * ripple * free;
   }
 
   /** A place on the cloth, as a point in the scene. */

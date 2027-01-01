@@ -92,6 +92,9 @@ export class Horse {
     const bound = Math.abs(Math.sin(this.stride * 0.5));
     body.position.set(pose.x, (1.42 + bound * 0.28 - flopped * 0.85) * BIG + pose.hop, pose.z);
     body.rotation.set(Math.sin(this.stride * 0.5 + 0.8) * 0.13 * (1 - flopped) + pose.heave * 0.22, 0, flopped * 1.25);
+    // It stretches out with every bound.
+    const long = (bound - 0.5) * 0.2 * (1 - flopped);
+    body.scale.set(BIG * (1 - long * 0.5), BIG * (1 - long * 0.6), BIG * (1 + long));
     body.updateMatrixWorld();
     for (let i = 0; i < 4; i += 1) {
       const s = i % 2 === 0 ? -1 : 1;
@@ -105,6 +108,7 @@ export class Horse {
     }
     this.head.rotation.set(0.12 + bound * 0.16 - pose.heave * 0.3, Math.sin(time * 2.1) * 0.22, Math.sin(time * 5) * 0.1);
     this.tail.rotation.set(-0.9 - bound * 0.5, 0, Math.sin(time * 9) * 0.45);
+    this.eyes.group.scale.setScalar(1 + pose.heave * 0.5);
     this.eyes.pupils.forEach((pupil, i) => pupil.position.setY(Math.sin(time * 15 + i * 2.6) * 0.06));
     this.rope.visible = pose.how === 'pull';
     body.localToWorld(this.from.set(0, 0.05, 0.75));

@@ -7,6 +7,8 @@ const LENS = 6;
 
 export class Confetti {
   readonly mesh: THREE.InstancedMesh;
+  /** How many scraps may fly at once. */
+  limit: number;
   private count: number;
   private next = 0;
   private place: Float32Array;
@@ -18,6 +20,7 @@ export class Confetti {
 
   constructor(count: number) {
     this.count = count;
+    this.limit = count;
     this.place = new Float32Array(count * 3);
     this.speed = new Float32Array(count * 3);
     this.life = new Float32Array(count);
@@ -40,7 +43,7 @@ export class Confetti {
   burst(at: THREE.Vector3, count: number, force: number, size: number, colours: number[]): void {
     for (let n = 0; n < count; n += 1) {
       const i = this.next;
-      this.next = (this.next + 1) % this.count;
+      this.next = (this.next + 1) % this.limit;
       this.place.set([at.x, at.y, at.z], i * 3);
       const turn = Math.random() * Math.PI * 2;
       const out = Math.random() * force;

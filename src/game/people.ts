@@ -107,7 +107,7 @@ export class Rider {
 
   /** A point of the body, in the scene. */
   private spot(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
-    return out.set(x, y, z).applyQuaternion(this.body.quaternion).add(this.body.position);
+    return out.set(x, y, z).multiply(this.body.scale).applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
   update(dt: number, rug: Rug, pose: RiderPose): void {
@@ -121,6 +121,10 @@ export class Rider {
       // Off they go: up, round, and face down on the parquet.
       const t = Math.min(since, AIR) / AIR;
       const landed = Math.max(0, since - AIR);
+      // Long in the air, and a pancake on the parquet.
+      const splat = landed > 0 ? Math.exp(-landed * 5.5) * Math.cos(landed * 15) : 0;
+      const long = Math.sin(t * Math.PI) * 0.3;
+      body.scale.set(1 - long * 0.4 + splat * 0.45, 1 + long + splat * 0.25, 1 - long * 0.4 - splat * 0.6);
       body.position.set(
         this.launch.x + pose.side * (1.5 * t + 0.35 * (1 - Math.exp(-landed * 4))),
         THREE.MathUtils.lerp(this.launch.y, 0.42, t * t) + Math.sin(t * Math.PI) * 1.5 + Math.abs(Math.sin(landed * 9)) * 0.22 * Math.exp(-landed * 5),
@@ -142,6 +146,9 @@ export class Rider {
       rug.point(pose.across + 0.4, 0.25, feet[1]);
       feet[0].y += 0.12 + hop * 0.6;
       feet[1].y += 0.12 + hop * 0.6;
+      // He goes down like a concertina as a buck lands, and springs out of it again.
+      const squash = won ? (0.5 - hop / 0.4) * 0.3 * Math.max(0, Math.min(1, 6 - since)) : pose.kick * Math.cos((1 - pose.kick) * 6.5) * 0.3 - pose.lunge * 0.16;
+      body.scale.set(1 + squash * 0.75, 1 - squash, 1 + squash * 0.75);
       body.position.addVectors(feet[0], feet[1]).multiplyScalar(0.5);
       body.position.y += 0.7 - pose.kick * 0.2 + hop * 0.4;
       body.position.x += pose.lean * 0.3;
@@ -178,6 +185,7 @@ export class Rider {
     this.hat.rotation.y = falling ? since * 9 * Math.max(0, 1 - since) : 0;
     const open = 0.05 + pose.panic * 0.07 + pose.lunge * 0.04;
     this.mouth.scale.set(0.7 + pose.panic * 0.4, open * 14, 0.6);
+    this.eyes.group.scale.setScalar(1 + pose.panic * 0.5 + pose.lunge * 0.2);
     this.eyes.pupils.forEach((pupil, i) => pupil.position.setY(Math.sin(time * 17 + i * 2) * 0.05 * (0.3 + pose.panic)));
     this.flap.rotation.x = -0.12 - pose.kick * 0.9 - Math.abs(Math.sin(time * 6)) * 0.25;
     this.at.copy(body.position);
@@ -301,7 +309,7 @@ export class Puller {
   }
 
   private spot(x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 {
-    return out.set(x, y, z).multiplyScalar(this.body.scale.x).applyQuaternion(this.body.quaternion).add(this.body.position);
+    return out.set(x, y, z).multiply(this.body.scale).applyQuaternion(this.body.quaternion).add(this.body.position);
   }
 
   update(dt: number, rug: Rug, pose: PullerPose): void {
@@ -310,7 +318,9 @@ export class Puller {
     const flopped = pose.how === 'flop' ? Math.min(1, since * 2.6) : 0;
     this.stride += dt * pose.hurry / Math.sqrt(size);
     const gloat = pose.how === 'gloat' ? Math.abs(Math.sin(since * 9 + this.group.id)) * 0.35 : 0;
-    body.scale.setScalar(size);
+    // A wound up spring: squat, then long and thin as he heaves.
+    const squash = pose.how === 'flop' ? 0.22 * Math.exp(-since * 3) : pose.how === 'gloat' ? 0.16 - gloat * 0.9 : pose.windup * 0.26 - pose.heave * 0.26;
+    body.scale.set(size * (1 + squash * 0.7), size * (1 - squash), size * (1 + squash * 0.7));
     body.position.set(pose.x, (0.82 + Math.abs(Math.sin(this.stride)) * 0.08 - pose.windup * 0.2 + gloat - flopped * 0.25) * size + pose.hop, pose.z);
     body.rotation.set(-0.12 + pose.windup * 0.35 - pose.heave * 0.6 - flopped * 1.35, 0, -pose.side * (pose.windup * 0.12 + pose.heave * 0.34));
     for (let i = 0; i < 2; i += 1) {
@@ -345,6 +355,7 @@ export class Puller {
     }
     this.face.color.copy(this.calm).lerp(this.cross, Math.min(1, pose.windup * 0.85 + pose.heave * 0.5));
     this.head.rotation.set(0.1 - pose.heave * 0.2, Math.sin(time * 3) * 0.08, Math.sin(time * 22) * 0.05 * pose.windup);
+    this.eyes.group.scale.setScalar(1 + pose.heave * 0.55 + pose.windup * 0.2);
     this.eyes.pupils.forEach((pupil, i) => pupil.position.setY(Math.sin(time * 13 + i * 2.2) * 0.05 - 0.02));
     this.over.copy(body.position);
     this.over.y += 2.95 * size;
