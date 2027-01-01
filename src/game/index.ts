@@ -39,7 +39,8 @@ const PARTY = [RED, GREEN, 0xffd257, 0xffffff, 0x8fd3f0];
 /** What a buck, and a grab, sound like in print. */
 const BUCKS = ['Boing!', 'Hup!', 'Bonk!', 'Wheee!', 'Oof!'];
 const GRABS = ['Gimme!', 'Mine!', 'Come here!'];
-const SAVES = ['WHOA!', 'SO CLOSE!', 'NOT YET!'];
+/** One for each time the tassels hold. */
+const SAVES = ['WHOA!', 'SO CLOSE!', 'LAST TASSEL!'];
 const WHO_PULLED = [
   'The butler pulled and you forgot to lean back.',
   'The butler and the chef pulled. You did not lean back.',
@@ -186,7 +187,7 @@ function setup(kit: Kit): Game {
     saved(side) {
       sound.play('boing');
       jolt(0.22);
-      overlay.shout(SAVES[ride.saves % SAVES.length], '#ffe07a', 2, 0.8);
+      overlay.shout(SAVES[(ride.saves - 1) % SAVES.length], '#ffe07a', 2, 0.8);
       spot.copy(rider.at);
       flash(spot, 0xffd23f, 60);
       spot.x += side * 0.5;
@@ -240,6 +241,7 @@ function setup(kit: Kit): Game {
     },
     missed() {
       sound.play('miss');
+      jolt(0.16);
       shout(grabMoon >= 0 ? 'Missed!' : 'Swish!', grabAt, '#fff3d0', 0.8);
     },
     toppled(side) {

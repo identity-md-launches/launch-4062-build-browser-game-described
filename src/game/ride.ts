@@ -14,13 +14,20 @@ const WOBBLE = 1;
 const DRAG = 2;
 const STEER_SPEED = 6.2;
 const FIRST_PULL = 2.3;
-/** Until now the rider who reaches the edge is caught by the tassels and flung back. After it, they are off. */
+/** The tassels catch a rider who reaches the edge and fling them back: this often, and never after this many seconds. */
+const TASSELS = 3;
 const TASSELS_HOLD = 14;
+/** Seconds without leaning before the puller goes for the rider, and before the tassels let go. */
+const EASY_MARK = 5;
+const DOZED_OFF = 9;
 const LASTED = 1000;
 const REACH = 1.05;
 const LUNGE_REACH = 2.4;
 const LUNGE_TIME = 0.4;
 const LUNGE_REST = 0.75;
+/** A lunge that closes on nothing throws the rider outwards, and it takes them longer to go again. */
+const MISS_LURCH = 0.6;
+const MISS_REST = 1;
 const COMBO_TIME = 3.2;
 const COMBO_MOST = 5;
 
@@ -41,7 +48,7 @@ export interface RideEvents {
   toppled(side: number): void;
   bumped(side: number): void;
   lunge(): void;
-  /** A lunge that closed on nothing. */
+  /** A lunge that closed on nothing: the streak is over and the rider lurches outwards. */
   missed(): void;
   fell(side: number): void;
   lasted(): void;
@@ -113,6 +120,9 @@ export class Ride {
   /** Where the rider is across the room. */
   get riderX(): number { return this.rugX + this.slip * RUG_HALF * 0.8; }
 
+  /** The way to the nearer edge of the rug. */
+  private get outward(): number { return Math.sign(this.slip) || this.pullSide; }
+
   step(dt: number, steer: number, lunge: boolean): void {
     if (this.over) return;
     this.time += dt;
@@ -126,7 +136,7 @@ export class Ride {
 
     // Somebody who does not lean at all is an easy mark: the puller goes for it.
     this.stillFor = Math.abs(steer) < 0.1 ? this.stillFor + dt : 0;
-    const easyMark = this.stillFor > 5 ? 2 : 1;
+    const easyMark = this.stillFor > EASY_MARK ? 2 : 1;
 
     // The rug bucks: two swings that never line up, stronger as the round goes on.
     const settle = Math.min(1, Math.max(0, (this.time - 0.8) / 1.5));
@@ -137,6 +147,8 @@ export class Ride {
     if (this.buckPhase >= 1) { this.buckPhase -= 1; this.kick = 1; this.events.buck(); }
 
     this.pull(dt, heat, easyMark);
+    // And it only gets worse, so that nobody sleeps through the round.
+    if (this.stillFor > EASY_MARK) this.shove += this.outward * (this.stillFor - EASY_MARK) * 0.6;
 
     // Lean to stay on: the rider slides the way the rug shoves, and tips further the further out they are.
     const push = this.shove + this.slip * WOBBLE + this.lean * CONTROL - this.slipSpeed * DRAG;
@@ -144,7 +156,8 @@ export class Ride {
     this.slip += this.slipSpeed * dt;
     // The first acts are for learning what leaning does: the tassels catch whoever reaches the edge.
     this.savedRest = Math.max(0, this.savedRest - dt);
-    if (this.time < TASSELS_HOLD && Math.abs(this.slip) > 0.96) {
+    const caught = this.time < TASSELS_HOLD && this.stillFor < DOZED_OFF && (this.savedRest > 0 || this.saves < TASSELS);
+    if (caught && Math.abs(this.slip) > 0.96) {
       const edge = Math.sign(this.slip);
       this.slip = edge * 0.96;
       this.slipSpeed = -edge * 1.7;
@@ -161,7 +174,12 @@ export class Ride {
     this.lungeRest = Math.max(0, this.lungeRest - dt);
     const reaching = this.lungeLeft > 0;
     this.lungeLeft = Math.max(0, this.lungeLeft - dt);
-    if (reaching && this.lungeLeft === 0 && this.lungeEmpty) this.events.missed();
+    if (reaching && this.lungeLeft === 0 && this.lungeEmpty) {
+      this.combo = 0;
+      this.slipSpeed += this.outward * MISS_LURCH;
+      this.lungeRest = MISS_REST;
+      this.events.missed();
+    }
     if (lunge && this.lungeRest === 0) {
       this.lungeLeft = LUNGE_TIME;
       this.lungeRest = LUNGE_REST;
