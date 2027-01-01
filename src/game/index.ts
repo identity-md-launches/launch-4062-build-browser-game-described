@@ -33,12 +33,17 @@ type Scene = 'attract' | 'ride' | 'fall' | 'win';
 /** How long the joke plays before the end screen comes up. */
 const FALL_TIME = 1.25;
 const WIN_TIME = 1.35;
+/** The arm goes out to a moon this many seconds before it arrives, and holds it up this long after. */
+const STRETCH = 0.3;
+const SNATCHED = 0.16;
+/** Less motion: the moment the picture behind the title is stopped at, and the seconds an ending gets to settle. */
+const STILL = 6.42;
+const SETTLED = 2.5;
 const PAPER = [0xffe9a0, 0xffd257, 0xffffff];
 const PARTY = [RED, GREEN, 0xffd257, 0xffffff, 0x8fd3f0];
 
-/** What a buck, and a grab, sound like in print. */
+/** What a buck sounds like in print. */
 const BUCKS = ['Boing!', 'Hup!', 'Bonk!', 'Wheee!', 'Oof!'];
-const GRABS = ['Gimme!', 'Mine!', 'Come here!'];
 /** One for each time the tassels hold. */
 const SAVES = ['WHOA!', 'SO CLOSE!', 'LAST TASSEL!'];
 const WHO_PULLED = [
@@ -119,7 +124,7 @@ function setup(kit: Kit): Game {
   let leaned = 0;
   let shake = 0;
   let pullerX = 0;
-  let lungeSide = 1;
+  let reachSide = 1;
   let landed = false;
   let ended = false;
   let why = '';
@@ -132,17 +137,18 @@ function setup(kit: Kit): Game {
   /** The lens snaps in on a pull. */
   let punch = 0;
   let baseFov = 50;
-  let grabbing = false;
   let bucks = 0;
-  let grabs = 0;
   /** The quality setting the scene is built for just now. */
   let built = '';
   let composer: EffectComposer | null = null;
   const sized = new THREE.Vector2();
   const composed = new THREE.Vector2();
-  let grabMoon = -1;
+  /** Seconds the last moon is still held up for. */
+  let snatched = 0;
+  /** The picture behind the title is standing still. */
+  let posed = false;
   let rank = 0;
-  const grabAt = new THREE.Vector3();
+  const reachAt = new THREE.Vector3();
 
   const jolt = (amount: number): void => { if (!kit.reducedMotion) shake = Math.max(shake, amount); };
   const shout = (text: string, at: THREE.Vector3, colour?: string, size?: number): void => overlay.pop(text, at, camera, colour, size);
@@ -176,7 +182,7 @@ function setup(kit: Kit): Game {
   const events: RideEvents = {
     act(index) {
       const { caption } = ACTS[index];
-      overlay.shout(caption, ACT_LIGHT[index], 3, 1.5);
+      overlay.shout(caption, ACT_LIGHT[index], 4, 1.5);
       sound.play('act', index);
       if (index === 3) sound.play('horse');
       jolt(0.3);
@@ -196,7 +202,7 @@ function setup(kit: Kit): Game {
       pile.drop(3);
     },
     count(seconds) {
-      overlay.shout(`${seconds}!`, '#ffd23f', 4, 0.8);
+      overlay.shout(`${seconds}!`, '#ffd23f', 5, 0.8);
       sound.play('count', 3 - seconds);
       flare = kit.reducedMotion ? 0 : Math.max(flare, 0.7);
     },
@@ -235,14 +241,11 @@ function setup(kit: Kit): Game {
       confetti.burst(spot, 10 + ride.act * 4, 3.4 + ride.act * 0.5, 0.16 * moon.size, PAPER);
       flash(spot, 0xffd257, 70 + ride.combo * 14);
       pile.add();
-      if (moon.x !== ride.riderX) lungeSide = Math.sign(moon.x - ride.riderX);
+      reachAt.copy(spot);
+      reachSide = moon.x < ride.riderX ? -1 : 1;
+      snatched = SNATCHED;
       shout(`+${points}`, spot, '#ffe07a', 0.85 + ride.combo * 0.07 + ride.act * 0.08);
       if (ride.combo === 5 && ride.run === 5) overlay.shout('MOON GREEDY!', '#ffe07a', 1, 0.8);
-    },
-    missed() {
-      sound.play('miss');
-      jolt(0.16);
-      shout(grabMoon >= 0 ? 'Missed!' : 'Swish!', grabAt, '#fff3d0', 0.8);
     },
     toppled(side) {
       sound.play('topple');
@@ -262,25 +265,7 @@ function setup(kit: Kit): Game {
       confetti.burst(spot, 34, 6, 0.24, [from < 0 ? RED : GREEN]);
       flash(spot, from < 0 ? RED : GREEN, 170, 0.6);
       pile.drop(5);
-      overlay.shout('WAXED!', from < 0 ? '#ff8a78' : '#8dffae', 2, 0.9);
-    },
-    lunge() {
-      sound.play('swipe');
-      // Reach for whichever moon is nearest, or the way the player leans.
-      grabMoon = ride.course.moons.findIndex((moon, i) => !ride.taken.has(i) && moon.at > ride.travelled - 0.5);
-      const moon = grabMoon < 0 ? null : ride.course.moons[grabMoon];
-      const near = moon !== null && moon.at - ride.travelled < 9 && Math.abs(moon.x - ride.riderX) < 4.2;
-      const way = moon && near ? moon.x - ride.riderX : ride.lean;
-      lungeSide = way < 0 ? -1 : 1;
-      if (!near) grabMoon = -1;
-      grabbing = true;
-      spot.copy(rider.at);
-      spot.y += 1;
-      flash(spot, 0xfff3d0, 26);
-      spot.x += lungeSide * 0.9;
-      spot.y += 0.6;
-      shout(GRABS[grabs % GRABS.length], spot, '#fff3d0', 0.7);
-      grabs += 1;
+      overlay.shout('WAXED!', from < 0 ? '#ff8a78' : '#8dffae', 3, 0.9);
     },
     fell(to) {
       now = 'fall';
@@ -289,7 +274,7 @@ function setup(kit: Kit): Game {
       punch = 0;
       pile.drop(99);
       flash(rider.at, 0xff4a2c, 150, 1);
-      overlay.shout('OFF YOU GO!', '#ff9a5c', 5, AIR);
+      overlay.shout('OFF YOU GO!', '#ff9a5c', 6, AIR);
       if (ride.time - lastHit < 1.1) why = 'A candle the size of a lamppost got you.';
       else if (ride.pullPhase === 'pull' && ride.pullSide === to) why = WHO_PULLED[ride.act];
       else why = 'You ran out of rug. The butler sends his regards.';
@@ -299,7 +284,7 @@ function setup(kit: Kit): Game {
       now = 'win';
       since = 0;
       why = 'Thirty seconds. The butler, the chef, grandma and the horse all need a lie down.';
-      overlay.shout('YEE-HAW!', '#ffd23f', 5, WIN_TIME);
+      overlay.shout('YEE-HAW!', '#ffd23f', 6, WIN_TIME);
       // Lit from well over his head: this is the picture of the winner.
       spot.set(ride.rugX, 6, 3);
       flash(spot, 0xffd257, 150, 1);
@@ -345,10 +330,16 @@ function setup(kit: Kit): Game {
       hurry: now === 'win' ? 0 : now === 'fall' ? 9 : 11 + ride.heat * 9,
       time,
     }, room.hurdle);
-    if (grabbing) {
-      const moon = grabMoon < 0 ? null : ride.course.moons[grabMoon];
-      if (moon) grabAt.set(moon.x, moon.y, clamp(-(moon.at - ride.travelled), -7, -0.3));
-      else grabAt.set(rider.at.x + lungeSide * 1.6, rider.at.y + 2.3, rider.at.z - 0.8);
+    // The arm goes out by itself to a moon the rider has leaned near enough to, and is there as it arrives.
+    snatched = Math.max(0, snatched - dt);
+    let reaching = snatched > 0 && now === 'ride';
+    if (now === 'ride' && !reaching) {
+      const next = ride.course.moons.find((moon, i) => !ride.taken.has(i) && moon.at > ride.travelled);
+      if (next && next.at - ride.travelled < ride.speed * STRETCH && ride.inReach(next)) {
+        reaching = true;
+        reachSide = next.x < ride.riderX ? -1 : 1;
+        reachAt.set(next.x, next.y, -(next.at - ride.travelled));
+      }
     }
     rider.update(dt, rug, {
       how: now === 'fall' || now === 'win' ? now : 'ride',
@@ -356,10 +347,9 @@ function setup(kit: Kit): Game {
       across: clamp(ride.slip, -1, 1) * RUG_HALF * 0.8,
       lean: ride.lean * eased, slipSpeed: ride.slipSpeed * eased,
       panic: now === 'win' ? 0 : clamp((Math.abs(ride.slip) - 0.3) / 0.5, heave * 0.35, 1),
-      lunge: grabbing ? 1 : 0, lungeSide, grab: grabbing ? grabAt : null,
+      reachSide, reachFor: reaching ? reachAt : null,
       side: Math.sign(ride.slip) || 1, kick: ride.kick, time,
     });
-    if (ride.lungeLeft === 0 || ride.over) grabbing = false;
     pile.update(dt, rider.crown, drift, time);
     flare = Math.max(0, flare - dt * 2.2);
     glow = Math.max(0, glow - dt);
@@ -414,9 +404,12 @@ function setup(kit: Kit): Game {
     camera.updateMatrixWorld();
   };
 
+  /** No catch yet is no streak. */
+  const streak = (moons: number): string => (moons === 0 ? '0' : `x${moons}`);
+
   const readouts = (): void => {
     kit.hud.counter('score', 'Score', ride.score.toLocaleString('en-US'));
-    kit.hud.counter('combo', 'Moon streak', `x${Math.max(1, ride.combo)}`);
+    kit.hud.counter('combo', 'Moon streak', streak(ride.combo));
     kit.hud.counter('time', 'Seconds left', String(Math.ceil(Math.max(0, ROUND - ride.time))));
     const reached = rankAt(ride.score);
     if (reached > rank) {
@@ -442,7 +435,7 @@ function setup(kit: Kit): Game {
       results: [
         { label: 'Time on the rug', value: `${Math.min(ROUND, ride.time).toFixed(1)} s` },
         { label: 'Paper moons', value: String(ride.moons) },
-        { label: 'Best streak', value: `x${Math.max(1, ride.bestCombo)}` },
+        { label: 'Best streak', value: streak(ride.bestCombo) },
         { label: 'Pulls held', value: String(ride.pullsHeld) },
       ],
     });
@@ -461,7 +454,7 @@ function setup(kit: Kit): Game {
       spot.copy(rider.at);
       confetti.burst(spot, 26, 4, 0.2, [0xcbb49a, 0x9c8770]);
       spot.y += 1.4;
-      if (!ended) overlay.shout('RUG BURN!', '#ff9a5c', 6, 1);
+      if (!ended) overlay.shout('RUG BURN!', '#ff9a5c', 7, 1);
       flash(spot, 0xffb27a, 90);
     }
     if (now === 'win' && !kit.reducedMotion && since < 5 && Math.random() < dt * 5) {
@@ -484,6 +477,13 @@ function setup(kit: Kit): Game {
     travelled = (travelled + drift * dt) % 400;
   };
 
+  /** The same rider stopped in the middle of a heave, once everybody has had time to get into place. */
+  const pose = (): void => {
+    posed = true;
+    time = STILL;
+    for (let i = 0; i < 12; i += 1) { showOff(0); show(1 / 20); }
+  };
+
   const newRide = (falls: boolean): void => {
     ride = new Ride(Math.random, events);
     room.setCourse(falls ? ride.course : { moons: ride.course.moons, falls: [] });
@@ -491,7 +491,8 @@ function setup(kit: Kit): Game {
     confetti.clear();
     crowd.reset();
     pile.clear();
-    grabbing = false;
+    snatched = 0;
+    posed = false;
     glow = 0;
     flare = 0;
     punch = 0;
@@ -510,7 +511,6 @@ function setup(kit: Kit): Game {
     start() {
       fit();
       bucks = 0;
-      grabs = 0;
       newRide(true);
       overlay.clear();
       now = 'ride';
@@ -539,7 +539,7 @@ function setup(kit: Kit): Game {
         const steer = clamp(input.move.x + mouseLean, -1, 1);
         if (Math.abs(steer) > 0.3) leaned += dt;
         if (leaned > 0.5 || ride.time > 4) lesson = Math.max(0, lesson - dt * 3);
-        ride.step(dt, steer, input.pressed('jump') || input.pressed('primary'));
+        ride.step(dt, steer);
         travelled = ride.travelled;
         drift = ride.speed;
       } else {
@@ -567,11 +567,18 @@ function setup(kit: Kit): Game {
     },
 
     idle(dt: number) {
-      time += dt;
       if (now === 'ride') { newRide(false); now = 'attract'; }
-      if (now === 'attract') showOff(dt); else after(dt);
-      show(dt);
-      look(dt, false);
+      // Less motion: the title stands still from the start, an ending once it has played out. The music goes on.
+      if (kit.reducedMotion && (now === 'attract' || since > SETTLED)) {
+        if (now === 'attract' && !posed) pose();
+        look(now === 'attract' ? 1 : dt, now === 'attract');
+      } else {
+        posed = false;
+        time += dt;
+        if (now === 'attract') showOff(dt); else after(dt);
+        show(dt);
+        look(dt, false);
+      }
       sound.update(dt, false, 0, 0, 0);
     },
 
@@ -621,8 +628,8 @@ function setup(kit: Kit): Game {
 export const gameDefinition: GameDefinition = {
   title: 'Rug Rodeo',
   tagline: 'Hold your horses. And the rug.',
-  briefing: 'The butler wants his rug back and you are standing on it. Lean to stay on for 30 seconds, grab the paper moons, and keep clear of the falling candles.',
+  briefing: 'The butler wants his rug back and you are standing on it. Lean to stay on for 30 seconds, lean under the paper moons to grab them, and keep clear of the falling candles.',
   theme: { accent: '#e5383b', ink: '#fff3d0', surface: '#2a1230' },
-  actions: { jump: 'Grab' },
+  actions: {},
   setup,
 };

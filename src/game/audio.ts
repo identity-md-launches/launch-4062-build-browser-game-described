@@ -4,7 +4,7 @@
 // one limiter, so that it can be loud without breaking up.
 import type { Kit } from '../platform/kit/types';
 
-export type SoundName = 'creak' | 'yoink' | 'held' | 'buck' | 'moon' | 'swipe' | 'topple' | 'splat' | 'fall' | 'thud' | 'win' | 'go' | 'act' | 'horse' | 'boing' | 'count' | 'rank' | 'miss';
+export type SoundName = 'creak' | 'yoink' | 'held' | 'buck' | 'moon' | 'topple' | 'splat' | 'fall' | 'thud' | 'win' | 'go' | 'act' | 'horse' | 'boing' | 'count' | 'rank';
 
 export interface Sound {
   /** Call every frame. `heat` is 0 to 1 through the round, `edge` is how close the rider is to coming off. */
@@ -242,9 +242,6 @@ export function createSound(kit: Kit): Sound {
         case 'rank':
           [0, 5, 9].forEach((n, i) => tone(effects, 'triangle', now + i * 0.06, note(24 + n), note(24 + n), 0.18, 0.16));
           break;
-        case 'miss':
-          tone(effects, 'triangle', now, 300, 190, 0.14, 0.18);
-          break;
         case 'held':
           tone(effects, 'square', now, 520, 520, 0.08, 0.09);
           tone(effects, 'square', now + 0.08, 780, 780, 0.14, 0.09);
@@ -260,9 +257,6 @@ export function createSound(kit: Kit): Sound {
           tone(effects, 'triangle', now, note(19 + at * 2), note(19 + at * 2), 0.16, 0.26);
           tone(effects, 'sine', now + 0.05, note(26 + at * 2), note(26 + at * 2), 0.34, 0.24);
           hiss(effects, 'highpass', now, 3000, 5200, 0.09, 0.2);
-          break;
-        case 'swipe':
-          hiss(effects, 'bandpass', now, 700, 2400, 0.16, 0.42);
           break;
         case 'topple':
           tone(effects, 'sine', now, 95, 34, 0.5, 0.6);

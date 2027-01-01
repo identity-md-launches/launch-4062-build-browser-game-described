@@ -9,9 +9,8 @@ A meme game for a phone or a desk, played in half a minute. You stand on a livin
 pyjamas and a cowboy hat. A butler running backwards has the other end, and he wants it back.
 
 There is one mechanic, leaning. It keeps you on the rug and it steers the rug, so every paper moon is
-a small risk. "Grab" makes that same lean reach further, but one that closes on nothing costs the
-streak and some balance, so it has to be timed. Depth is the joke growing: every six
-seconds somebody else comes to help the butler pull.
+a small risk. There is no button to press: lean near enough to a moon and the rider's arm goes up and
+takes it. Depth is the joke growing: every six seconds somebody else comes to help the butler pull.
 
 ### The five acts
 
@@ -36,8 +35,8 @@ which speeds up, climbs a key each act and gains claps, a cowbell and hooves.
 | Length | 30 s, then about 1.3 s of ending | `acts.ts` `ROUND`, `index.ts` `FALL_TIME`, `WIN_TIME` |
 | Falling off | feet past the edge, `abs(slip) > 1`, and the round is over | `ride.ts` `step()` |
 | Tassels | three times, and only in the first 14 s, they catch a rider who reaches the edge and fling them back; it costs the streak and three moons off the hat | `ride.ts` `TASSELS`, `TASSELS_HOLD` |
-| Grab | reaches further for 0.4 s, again after 0.75 s; with no moon caught the streak ends, the rider lurches outwards and the next grab takes 1 s more | `ride.ts` `MISS_LURCH`, `MISS_REST` |
-| Moon | worth x streak (streak up to 5, runs out after 3.2 s) | `ride.ts` `passMoons()` |
+| Moon | caught by itself within 1.45 m to the side, a little more for the big ones; they hang at least 1.5 m from the middle, so each one takes a lean | `ride.ts` `REACH`, `inReach()` |
+| Moon points | worth x streak (streak up to 5, runs out after 3.2 s); before the first catch the streak reads 0 | `ride.ts` `passMoons()` |
 | Pull held | +50, only if the edge was not touched | `ride.ts` `pull()` |
 | Time | +10 a second, +1,000 for lasting the round | `ride.ts` `LASTED` |
 | Candles | striped floor shows where one will land; a hit shoves the rider, ends the streak and knocks moons off | `course.ts`, `passCandles()` |
@@ -57,8 +56,7 @@ Every event has a movement, a sound and a caption. They are wired in `events` in
 | Butler winds up | HNG! growing to HNNNNG! over his hat | he squats, shivers and goes red | creak |
 | Pull | YOINK! up to MEGA YOINK! | a hump cracks down the rug like a whip, pullers stretch, eyes bulge, lens snaps in | boing, low thump, everybody shouts |
 | Pull held | Still on! +50 | green light | two notes up |
-| Grab | Gimme! Mine! Come here! | arm stretches to the moon | swipe |
-| Moon, or none | +points; Missed! or Swish! | torn paper, gold light, moon lands on the hat; a miss makes him lurch and jolts the view | chime, higher with the streak; a dull note |
+| Moon | +points; MOON GREEDY! at five in a row | arm stretches up to it from 0.3 s away, torn paper, gold light, moon lands on the hat | chime, higher with the streak |
 | Candle falls | TIMBER! | it rocks, drops, and wax flies | boom |
 | Candle hit | WAXED! | rug jumps the candle, moons fly off | splat, boing, groan |
 | Tassels save you | WHOA! SO CLOSE! LAST TASSEL! | flung back on, threads fly | boing and a gasp |
@@ -98,22 +96,25 @@ hit and each catch also throws its own colour of light over the rug (`flash` in 
   wide view, 64 px upright and 58 px on a phone on its side, never more than 26% of the free height,
   and shrunk to fit the width. Everything smaller is based on 34 px wide or 24 px on a phone.
 - Rug and gates: a slab serif stack, drawn into the texture.
-- Capitals are kept for shouts. Labels, bucks, grabs and point pops are sentence case.
+- Capitals are kept for shouts. Labels, bucks and point pops are sentence case.
 - Each big caption is tilted about two degrees, one way and then the other.
 
 ## Layout
 
 - The overlay is placed from `kit.hud.layout()` every frame and stays 6 to 8 px inside `free`.
-- One big caption at a time, at the top (`Overlay.shout`). Each has a rank: countdown over act, act
-  over hit, hit over pull. Smaller words keep under it, never
-  overlap each other and are never printed over the rider; one with no room is left out.
+- Two captions at most, at the top (`Overlay.shout`). Each has a rank: countdown over act, act over
+  hit, hit over tassels, tassels over pull. The higher one has the big line. The other takes a line 62% of that size
+  underneath, in the middle, or at the side with more room when the rider's head is in the way. So a candle
+  hit always says WAXED!, whatever else is being called.
+- Smaller words start under the captions and keep clear of the rider; one with no room is left out.
 - Field of view is 50 degrees in a wide view and opens to at most 74 in a narrow one. The camera
   backs up and rises as the crowd grows.
 - Title and end cameras move the people right of the card in a wide view, further right on a phone on
   its side, and above the card on an upright phone. Candles beside the camera duck out of the end shot,
   and a missed moon shrinks as it goes by, so nothing fills the view.
 - The first lesson names the device: A and D, "Drag here to lean", or "Left stick to lean".
-- Reduced motion: no shake, roll, lens snap, leaping flames, swaying candles or chasing bulbs;
+- Reduced motion: the scene behind the title is one still picture, stopped in the middle of a heave, and the
+  one behind the end card stops 2.5 s after the ride (`STILL`, `SETTLED` and `idle` in `index.ts`). In play: no shake, roll, lens snap, leaping flames, swaying candles or chasing bulbs;
   light on a hit is a fifth as bright; captions appear without slamming.
 - Quality, followed whenever the player changes it (`fit` in `index.ts`): high has a 2048 shadow map, 260
   scraps, glow and 4x smoothing; medium 1024, 180, glow and 2x; low has no shadows, 90 scraps, no glow
@@ -166,9 +167,9 @@ scripts lived in `test/scratch` and are not delivered. Screenshots were taken wi
 | `npx tsc --noEmit` | no errors |
 | `npm run build` | source check clean (17 files), build succeeded |
 | Looked at, 1280 x 720, 390 x 844, 844 x 390 | title, lesson, every act, pulls, hits, falls, the win and the end card |
-| Keyboard, 1280 x 720 | whole rounds with the arrows and Space; pause stopped the clock, Enter went on; Enter played again |
-| Touch, 390 x 844 and 844 x 390 | whole rounds with a thumb dragging and a second finger on Grab; tap to play again |
-| Controller (simulated), 1280 x 720 | whole rounds, one of them won, with the left stick and A |
+| Keyboard, 1280 x 720 | whole rounds with the arrows; pause stopped the clock, Enter went on; Enter played again |
+| Touch, 390 x 844 and 844 x 390 | whole rounds with a thumb dragging; tap to play again |
+| Controller (simulated), 1280 x 720 | whole rounds, one of them won, with the left stick |
 | Overlay over the kit's pieces or the edge of the view | none, by reading the overlay's pixels on every fifth frame at the three sizes, at 320 x 568 with reduced motion and at 1280 x 720 with reduced motion and low quality |
 | No input | see the revision below |
 | Sound | present all round; highest sample 0.93 of full scale, so nothing clips |
@@ -176,36 +177,50 @@ scripts lived in `test/scratch` and are not delivered. Screenshots were taken wi
 | Console errors, sideways scroll | none; one three.js deprecation warning from the kit's shadow setting |
 | Script time a frame | about 6 ms on a slow four-core server, drawing calls left out |
 | Scene | 350 to 400 draw calls and about 250,000 triangles a frame, shadow pass included |
-| `taste.mjs` | 15 of 16 checks passed on the build before the revision; the other is the kit card, below |
+| `taste.mjs` | see the last revision below |
 
-### Revision: no input, and the grab
+### Revision: no input
 
-Two reports were reproduced and fixed in `src/game/ride.ts`. The rules were run alone with seeded
-chance, before and after the change (2,000 rounds for no input, 500 or 1,000 for each other row).
+A rider nobody steers used to last: 73 to 75% were still riding at 15 s. Since `EASY_MARK` and `DOZED_OFF`
+none gets past 11.2 s, and holding one direction is over in 6.3 to 7.5 s (2,000 and 500 seeded rounds).
 
-| Player | Before | After |
+### Revision: one mechanic, still title, every hit named
+
+Four reports, all reproduced on the old `dist/` and gone on the new one. Headless Chromium, clock stepped
+30 frames to the second, seeded chance, Low quality.
+
+| Report | Before | After |
 | --- | --- | --- |
-| Touches nothing, steps of 1/20, 1/30, 1/60 and 1/144 s | 73 to 75% still riding at 15 s, the last off at 28.2 s | none past 11.2 s, middle round 9.3 s |
-| Holds one direction | off at 14.0 to 14.8 s | off at 6.3 to 7.5 s |
-| Only mashes Grab, middle score | 3,161 | 1,214 |
-| Reacts in 0.2 s: no grab, timed grab, mashed grab, middle score | 5,870, 11,120, 10,720 | 5,870, 10,970, 7,340 |
-| The same player, rounds lasted out of 500 | 437, 437, 437 | 437, 438, 377 |
-| Reacts in 0.25 s and chases moons, rounds lasted: timed, mashed | 226, 224 | 230, 113 |
+| Space and F with no moon near, 1280 x 720 | "Gimme!", "Swish!", and a slip of 0.25 | the same ride as with no key pressed, slip -0.006 |
+| Reduce motion on, title at 390 x 844, two pictures 1.1 s apart | 84,841 pixels changed | 0; the end screen 0 as well; Play still runs normally |
+| A ride with no moons | streak x1 in play and on the end card | 0 in both places |
+| Candle hits with no WAXED!, ten rides at each size | 32 of 65 at 1280 x 720, 32 of 63 at 390 x 844, 26 of 58 at 844 x 390 | 0 of 64, 0 of 62, 0 of 61 |
 
-On the new `dist/`, in headless Chromium with the game's clock stepped by hand:
+In those 30 rides on the new build no word drawn by the game touched a piece of the kit's display or
+passed the edge of the view. Words of the game's own can still cross for a few frames, as they did before,
+mostly while a big caption slams in.
 
-| Check | Result |
-| --- | --- |
-| Touching nothing, two rounds at each of the three sizes | all six over at 9.1 to 9.5 s, Carpet Burn, and Play again started a fresh round |
-| Keyboard, touch (both phone sizes), simulated controller | five whole rounds, 16 to 30 s, two of them lasted |
-| New caption LAST TASSEL! | seen at 844 x 390, clear of the kit's pieces; not caught in a picture at the other two sizes, where longer captions already fit |
-| Network, console errors | none |
+With Grab gone the reach went from 1.05 m to 1.45 m, so that the ranks still mean the same. 600 seeded
+rounds for each player, 17,000 being Rug Whisperer:
 
-`taste.mjs` was started again and stopped at its first picture: a 30 s limit, too short for this
-machine's software rendering. The title screen and the page head are the same as when it last passed.
+| Player | Middle score before, no Grab used | Before, Grab timed | Now | Best now |
+| --- | --- | --- | --- | --- |
+| Reacts in 0.12 s, chases moons | 7,650 | 10,950 | 9,900 | 19,800 |
+| Reacts in 0.2 s, chases moons | 6,960 | 7,890 | 8,750 | 17,750 |
+| Only keeps their balance | 5,720 | | 7,630 | 16,220 |
+| Touches nothing | 445 | | 629 | 2,048 |
 
-Not repeated for this revision: the overlay pixel readings, sound levels and script time above,
-which the change does not reach.
+How many rounds are lasted did not change (81%, 52%, 83%, none).
+
+Three rides on each input, by simulated events: keys, dragged mouse and controller at 1280 x 720, left thumb at
+390 x 844 and 844 x 390, right thumb at 390 x 844. All reached the end screen, started again from
+Play again, and held the clock while paused. 3 to 12 ms of script a frame, drawing left out. No console errors, and three requests: the page, its
+script and its style sheet.
+
+`taste.mjs` ran on the new export: 17 of 18 checks passed. The other, a border and a shadow together, is the
+kit's own card. Its Chromium came from this machine, a slightly older build than that Playwright expects.
+
+Not repeated: sound levels and the scene counts above. Two sounds, the swipe and the dull note of a miss, went with Grab.
 
 ### Better Interface review
 
@@ -221,15 +236,18 @@ which the change does not reach.
 Fixed in this stage:
 
 - High: a missed moon flew past the lens and covered the rug (`src/game/ballroom.ts:297`).
-- High: flashes bleached the winner and the pullers white (`src/game/index.ts:167`).
+- High: flashes bleached the winner and the pullers white (`src/game/index.ts:173`).
 - Medium: a candle could stand between the camera and the winner (`src/game/ballroom.ts:254`).
-- Medium: point pops were printed over the rider (`src/game/overlay.ts:132`).
-- Medium: the title card covered the rider on a phone on its side (`src/game/index.ts:378`).
-- Medium: on an upright phone the winner's hat was cut off and the faller sat behind the card (`src/game/index.ts:388`).
-- Medium: bucks and grabs had no caption (`src/game/index.ts:40`).
-- Low: a faint lean arrow looked muddy over the floor (`src/game/overlay.ts:113`).
-- Low: no sound behind the menus (`src/game/audio.ts:174`).
-- Low: quality changes did not reach shadows and scraps until a reload (`src/game/index.ts:150`).
+- Medium: point pops were printed over the rider (`src/game/overlay.ts:154`).
+- Medium: the title card covered the rider on a phone on its side (`src/game/index.ts:370`).
+- Medium: on an upright phone the winner's hat was cut off and the faller sat behind the card (`src/game/index.ts:375`).
+- Medium: bucks had no caption (`src/game/index.ts:46`).
+- Low: a faint lean arrow looked muddy over the floor (`src/game/overlay.ts:133`).
+- Low: no sound behind the menus (`src/game/audio.ts:200`).
+- High: with Reduce motion on, the title scene kept running (`src/game/index.ts:571`).
+- Medium: a candle hit could go unexplained under a bigger caption (`src/game/overlay.ts:68`).
+- Medium: a streak was shown before any catch (`src/game/index.ts:408`).
+- Low: quality changes did not reach shadows and scraps until a reload (`src/game/index.ts:157`).
 
 ### Limitations
 
@@ -243,6 +261,8 @@ Fixed in this stage:
   `dist/index.html` after the build. `npm run build` writes the file without them.
 - The share image is embedded as data, because the game may not add image files. Most sites that
   unfurl links ignore embedded images; a real share card needs a hosted picture.
+- The kit's Controls screen always says that action buttons appear on the right on a touch screen. This game has
+  none, and that text is in the protected `src/platform/kit/kit.ts`.
 - At 320 x 568 the end card covers most of the view, so the people behind it are mostly hidden.
 - Not tested: a physical phone, a real controller, Safari or Firefox, a screen reader, and how hard it
   feels to real players.

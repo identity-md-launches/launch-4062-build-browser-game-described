@@ -4,8 +4,15 @@
 import * as THREE from 'three';
 import type { HudLayout } from '../platform/kit/types';
 
-/** The one big caption, which slams in at the top. A lower `rank` never replaces a higher one still showing. */
-interface Headline { text: string; colour: string; age: number; lasts: number; rank: number; tilt: number }
+/**
+ * A caption that slams in at the top. The higher `rank` has the big line, and whichever gives way to it takes the
+ * smaller line kept underneath, so that a hit is still named while an act or the last seconds are being called.
+ */
+interface Headline {
+  text: string; colour: string; age: number; lasts: number; rank: number; tilt: number;
+  /** Where the smaller line stands: left, middle or right. Chosen once, as it goes there. */
+  side: number | null;
+}
 interface Pop { text: string; x: number; y: number; age: number; size: number; colour: string; rise: number }
 /** The box the overlay may draw in. */
 interface Field { left: number; top: number; right: number; bottom: number }
@@ -36,6 +43,7 @@ const POP_TIME = 1.05;
 export class Overlay {
   private pops: Pop[] = [];
   private headline: Headline | null = null;
+  private second: Headline | null = null;
   /** Each caption leans the other way from the last. */
   private tilt = 1;
   /** What has been drawn so far this frame, for the pops to keep clear of. */
@@ -48,6 +56,7 @@ export class Overlay {
   clear(): void {
     this.pops = [];
     this.headline = null;
+    this.second = null;
     this.canvas.getContext('2d')?.clearRect(0, 0, this.canvas.width, this.canvas.height);
   }
 
@@ -57,9 +66,12 @@ export class Overlay {
   }
 
   shout(text: string, colour = CREAM, rank = 1, lasts = 0.95): void {
-    if (this.headline && this.headline.rank > rank) return;
     this.tilt = -this.tilt;
-    this.headline = { text, colour, age: 0, lasts, rank, tilt: this.tilt };
+    const line: Headline = { text, colour, age: 0, lasts, rank, tilt: this.tilt, side: null };
+    const top = this.headline;
+    const under = top !== null && top.rank > rank ? line : top;
+    if (under !== line) this.headline = line;
+    if (under && (!this.second || this.second.rank <= under.rank)) this.second = under;
   }
 
   /** `rise` is in pixels a second; below zero it sinks. */
@@ -84,22 +96,32 @@ export class Overlay {
     const base = shape === 'wide' ? 34 : 24;
     this.placed = [];
 
-    // The big caption keeps the top of the view, and everything smaller stays under it.
-    if (this.headline) {
-      const line = this.headline;
+    const rider = this.project(state.rider, state.camera);
+    const crown = this.project(this.seen.copy(state.rider).setY(state.rider.y + 1.75), state.camera);
+    const high = Math.max(20, rider.y - crown.y);
+
+    // The big caption keeps the top of the view, with room for one more under it, and everything smaller stays below.
+    const top = field.top;
+    const huge = Math.min(shape === 'wide' ? 104 : shape === 'short' ? 58 : 64, tall * 0.26);
+    for (const line of [this.headline, this.second]) {
+      if (!line) continue;
+      const first = line === this.headline;
       line.age += dt;
-      if (line.age >= line.lasts) this.headline = null;
-      else {
-        const size = Math.min(shape === 'wide' ? 104 : shape === 'short' ? 58 : 64, tall * 0.26);
+      if (line.age >= line.lasts) { if (first) this.headline = null; else this.second = null; } else {
+        const size = first ? huge : huge * 0.62;
+        field.top = first ? top : top + huge * 1.36;
         const slam = state.steady ? 1 : 1 + Math.pow(Math.max(0, 1 - line.age * 6), 2) * 0.9 + Math.sin(Math.min(1, line.age * 3) * Math.PI) * 0.05;
         const jiggle = state.steady ? 0 : Math.sin(line.age * 46) * size * 0.06 * Math.max(0, 1 - line.age * 3);
-        this.words(ctx, line.text, (field.left + field.right) / 2 + jiggle, field.top + size * 0.66, size, line.colour, Math.min(1, (line.lasts - line.age) * 6), field, slam, false, line.tilt * 0.035);
+        const centre = (field.left + field.right) / 2;
+        // Where it would be printed over the rider's head, the smaller line goes to the side with more room.
+        if (!first && line.side === null) line.side = crown.y - high * 0.3 > field.top + size * 1.4 ? 0 : rider.x > centre ? -1 : 1;
+        const x = centre + (first ? 0 : (line.side ?? 0) * wide);
+        this.words(ctx, line.text, x + jiggle, field.top + size * 0.66, size, line.colour, Math.min(1, (line.lasts - line.age) * 6), field, first ? slam : Math.min(slam, 1.2), false, line.tilt * 0.035);
         field.top += size * 1.36;
       }
     }
 
     // The arrows stand either side of the rider, clear of the edges of the view.
-    const rider = this.project(state.rider, state.camera);
     const big = Math.min(shape === 'wide' ? 66 : 44, tall * 0.2);
     const apart = Math.min(wide / 2 - big, shape === 'wide' ? 250 : 170);
     const reach = apart + big * 0.95;
@@ -130,8 +152,6 @@ export class Overlay {
     }
 
     // Nothing smaller is printed over the rider.
-    const crown = this.project(this.seen.copy(state.rider).setY(state.rider.y + 1.75), state.camera);
-    const high = Math.max(20, rider.y - crown.y);
     this.placed.push({ left: rider.x - high * 0.42, right: rider.x + high * 0.42, top: crown.y, bottom: rider.y + high * 0.2 });
 
     this.pops = this.pops.filter((pop) => pop.age < POP_TIME);
@@ -149,7 +169,10 @@ export class Overlay {
     let room = set();
     const wide = field.right - field.left;
     if (room > wide) { px *= wide / room; room = set(); }
-    const cx = Math.min(Math.max(x, field.left + room / 2), field.right - room / 2);
+    // A line that slams in may not swell past the sides.
+    const grow = Math.min(zoom, wide / room);
+    const half = (room * Math.max(1, grow)) / 2;
+    const cx = Math.min(Math.max(x, field.left + half), field.right - half);
     let cy = Math.min(Math.max(y, field.top + px * 0.65), field.bottom - px * 0.65);
     const box = (): Field => ({ left: cx - room / 2, right: cx + room / 2, top: cy - px * 0.58, bottom: cy + px * 0.58 });
     if (giveWay) {
@@ -170,8 +193,6 @@ export class Overlay {
       if (!clear) return;
     }
     this.placed.push(box());
-    // A line that slams in may not swell past the sides.
-    const grow = Math.min(zoom, wide / room);
     ctx.save();
     ctx.translate(cx, cy + (grow - 1) * px * 0.65); // it swells downwards, away from the readouts above
     // Tilted, but no further than the room over it allows.

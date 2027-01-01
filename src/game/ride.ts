@@ -2,7 +2,7 @@
 // the rug, when the rug is pulled, what is worth points and what a score is
 // called. Everything is a number, so a run can be played without a picture.
 import { actAt, distanceAt, ROUND, speedAt, START_SPEED } from './acts';
-import { candleAt, clearOf, makeCourse, type Course } from './course';
+import { candleAt, clearOf, makeCourse, type Course, type Moon } from './course';
 
 /** How far left and right the rug can go from the middle of the room. */
 export const RUG_REACH = 4.2;
@@ -21,13 +21,8 @@ const TASSELS_HOLD = 14;
 const EASY_MARK = 5;
 const DOZED_OFF = 9;
 const LASTED = 1000;
-const REACH = 1.05;
-const LUNGE_REACH = 2.4;
-const LUNGE_TIME = 0.4;
-const LUNGE_REST = 0.75;
-/** A lunge that closes on nothing throws the rider outwards, and it takes them longer to go again. */
-const MISS_LURCH = 0.6;
-const MISS_REST = 1;
+/** How far to the side a moon can hang and still be caught. Only leaning brings the rider nearer to one. */
+const REACH = 1.45;
 const COMBO_TIME = 3.2;
 const COMBO_MOST = 5;
 
@@ -47,9 +42,6 @@ export interface RideEvents {
   moon(index: number, points: number): void;
   toppled(side: number): void;
   bumped(side: number): void;
-  lunge(): void;
-  /** A lunge that closed on nothing: the streak is over and the rider lurches outwards. */
-  missed(): void;
   fell(side: number): void;
   lasted(): void;
 }
@@ -85,7 +77,6 @@ export class Ride {
   bumps = 0;
   saves = 0;
   act = 0;
-  lungeLeft = 0;
   over = false;
   course: Course;
   taken = new Set<number>();
@@ -94,8 +85,6 @@ export class Ride {
   private comboLeft = 0;
   private sameSide = 0;
   private stillFor = 0;
-  private lungeRest = 0;
-  private lungeEmpty = false;
   private heldIn = 0;
   private savedRest = 0;
   private slippedUp = false;
@@ -123,7 +112,11 @@ export class Ride {
   /** The way to the nearer edge of the rug. */
   private get outward(): number { return Math.sign(this.slip) || this.pullSide; }
 
-  step(dt: number, steer: number, lunge: boolean): void {
+  /** Whether a moon hangs near enough to the rider's side to be caught as it comes by. */
+  inReach(moon: Moon): boolean { return Math.abs(moon.x - this.riderX) <= REACH + (moon.size - 1) * 0.35; }
+
+  /** One step of the ride. Leaning is all a player does. */
+  step(dt: number, steer: number): void {
     if (this.over) return;
     this.time += dt;
     const heat = this.heat;
@@ -170,22 +163,6 @@ export class Ride {
     this.rugSpeed += (this.lean * STEER_SPEED - this.rugSpeed) * Math.min(1, dt * 7);
     this.rugX += this.rugSpeed * dt;
     if (Math.abs(this.rugX) > RUG_REACH) { this.rugX = Math.sign(this.rugX) * RUG_REACH; this.rugSpeed = 0; }
-
-    this.lungeRest = Math.max(0, this.lungeRest - dt);
-    const reaching = this.lungeLeft > 0;
-    this.lungeLeft = Math.max(0, this.lungeLeft - dt);
-    if (reaching && this.lungeLeft === 0 && this.lungeEmpty) {
-      this.combo = 0;
-      this.slipSpeed += this.outward * MISS_LURCH;
-      this.lungeRest = MISS_REST;
-      this.events.missed();
-    }
-    if (lunge && this.lungeRest === 0) {
-      this.lungeLeft = LUNGE_TIME;
-      this.lungeRest = LUNGE_REST;
-      this.lungeEmpty = true;
-      this.events.lunge();
-    }
 
     this.passMoons();
     this.passCandles();
@@ -247,18 +224,14 @@ export class Ride {
 
   private passMoons(): void {
     const { moons } = this.course;
-    // A lunge reaches ahead and to the side; without one the rider has to be under the moon.
-    const reach = this.lungeLeft > 0 ? LUNGE_REACH : REACH;
-    const ahead = this.lungeLeft > 0 ? 2.2 : 0.6;
     for (let i = this.nextMoon; i < moons.length; i += 1) {
       const gap = moons[i].at - this.travelled;
-      if (gap > ahead) break;
+      if (gap > 0.6) break;
       if (gap < -0.8) { this.nextMoon = i + 1; continue; }
-      if (this.taken.has(i) || Math.abs(moons[i].x - this.riderX) > reach + (moons[i].size - 1) * 0.35) continue;
+      if (this.taken.has(i) || !this.inReach(moons[i])) continue;
       this.taken.add(i);
       this.moons += 1;
       this.run = this.combo === 0 ? 1 : this.run + 1;
-      this.lungeEmpty = false;
       this.combo = Math.min(COMBO_MOST, this.combo + 1);
       this.bestCombo = Math.max(this.bestCombo, this.combo);
       this.comboLeft = COMBO_TIME;

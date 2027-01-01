@@ -32,11 +32,9 @@ export interface RiderPose {
   slipSpeed: number;
   /** 0 calm, 1 about to go. */
   panic: number;
-  /** 0 to 1 while snatching at a moon, and which way. */
-  lunge: number;
-  lungeSide: number;
-  /** The moon being snatched at, if there is one. */
-  grab: THREE.Vector3 | null;
+  /** The moon the rider is reaching for, if there is one, and the arm that goes out to it. */
+  reachFor: THREE.Vector3 | null;
+  reachSide: number;
   side: number;
   kick: number;
   time: number;
@@ -147,7 +145,7 @@ export class Rider {
       feet[0].y += 0.12 + hop * 0.6;
       feet[1].y += 0.12 + hop * 0.6;
       // He goes down like a concertina as a buck lands, and springs out of it again.
-      const squash = won ? (0.5 - hop / 0.4) * 0.3 * Math.max(0, Math.min(1, 6 - since)) : pose.kick * Math.cos((1 - pose.kick) * 6.5) * 0.3 - pose.lunge * 0.16;
+      const squash = won ? (0.5 - hop / 0.4) * 0.3 * Math.max(0, Math.min(1, 6 - since)) : pose.kick * Math.cos((1 - pose.kick) * 6.5) * 0.3 - (pose.reachFor ? 0.16 : 0);
       body.scale.set(1 + squash * 0.75, 1 - squash, 1 + squash * 0.75);
       body.position.addVectors(feet[0], feet[1]).multiplyScalar(0.5);
       body.position.y += 0.7 - pose.kick * 0.2 + hop * 0.4;
@@ -157,14 +155,14 @@ export class Rider {
       const flail = 0.1 + pose.panic * 0.42;
       for (let i = 0; i < 2; i += 1) {
         const s = i === 0 ? -1 : 1;
-        const lunging = pose.lunge > 0 && s === pose.lungeSide;
+        const reaching = pose.reachFor !== null && s === pose.reachSide;
         if (won) this.to.set(s * 0.6, 1.75, 0);
-        else if (lunging) this.to.set(s * 1.35, 2.05, -0.5);
+        else if (reaching) this.to.set(s * 1.35, 2.05, -0.5);
         else this.to.set(s * (0.95 + pose.panic * 0.2), (i === 0 ? 1.35 : 0.8) + Math.sin(time * (10 + pose.panic * 12) + i * 2.4) * flail, Math.cos(time * 9 + i) * flail * 0.7);
         this.spot(this.to.x, this.to.y, this.to.z, this.to);
         // The arm is as long as it needs to be.
-        if (lunging && pose.grab) this.to.lerp(pose.grab, 0.92);
-        reach[i].lerp(this.to, dt === 0 ? 1 : Math.min(1, dt * (lunging ? 40 : 22)));
+        if (reaching && pose.reachFor) this.to.lerp(pose.reachFor, 0.92);
+        reach[i].lerp(this.to, dt === 0 ? 1 : Math.min(1, dt * (reaching ? 40 : 22)));
       }
     }
 
@@ -183,9 +181,9 @@ export class Rider {
     this.head.rotation.set(falling && since > AIR ? 0.35 : 0.1, this.headTurn, 0);
     this.hat.position.y = ease(this.hat.position.y, hatLift, 18, dt);
     this.hat.rotation.y = falling ? since * 9 * Math.max(0, 1 - since) : 0;
-    const open = 0.05 + pose.panic * 0.07 + pose.lunge * 0.04;
+    const open = 0.05 + pose.panic * 0.07 + (pose.reachFor ? 0.04 : 0);
     this.mouth.scale.set(0.7 + pose.panic * 0.4, open * 14, 0.6);
-    this.eyes.group.scale.setScalar(1 + pose.panic * 0.5 + pose.lunge * 0.2);
+    this.eyes.group.scale.setScalar(1 + pose.panic * 0.5 + (pose.reachFor ? 0.2 : 0));
     this.eyes.pupils.forEach((pupil, i) => pupil.position.setY(Math.sin(time * 17 + i * 2) * 0.05 * (0.3 + pose.panic)));
     this.flap.rotation.x = -0.12 - pose.kick * 0.9 - Math.abs(Math.sin(time * 6)) * 0.25;
     this.at.copy(body.position);
